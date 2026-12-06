@@ -1,0 +1,9 @@
+{
+  "name": "Yomu AI 阅读器",
+  "short_name": "Yomu",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f5ec",
+  "theme_color": "#f6f5ec",
+  "description": "AI 预处理沉浸式外语阅读器"
+}

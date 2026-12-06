@@ -1,0 +1,3 @@
+id = "reader"
+factory = "plugin:create_plugin"
+requirements = "pyproject.toml"

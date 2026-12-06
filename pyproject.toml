@@ -1,0 +1,10 @@
+[project]
+name = "minihost-reader"
+version = "0.1.0"
+description = "AI-assisted foreign language reading plugin for MiniHost"
+requires-python = ">=3.11"
+dependencies = [
+    "Flask>=3.1,<4",
+    "sudachipy>=0.6",
+    "sudachidict-core",
+]

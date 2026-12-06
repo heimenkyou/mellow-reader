@@ -1,0 +1,430 @@
+"""Flask WSGI application and REST API for the reader plugin."""
+
+from __future__ import annotations
+
+import csv
+import io
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from flask import Flask, Response, jsonify, make_response, request, send_from_directory
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+
+from .llm import DEFAULT_PROMPTS, LLMError, detect_language, explain_grammar, lookup_token
+
+if TYPE_CHECKING:
+    from .plugin import ReaderPlugin
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+def create_app(plugin: ReaderPlugin) -> Flask:
+    app = Flask(__name__, static_folder=str(STATIC_DIR), static_url_path="/static")
+    db = plugin.db
+    serializer = URLSafeTimedSerializer(db.get_session_secret(), salt="yomu-auth")
+    cookie_name = "yomu_session"
+    cookie_max_age = 30 * 24 * 3600
+
+    def _is_authenticated() -> bool:
+        if not db.has_access_code():
+            return False
+        token = request.cookies.get(cookie_name)
+        if not token:
+            return False
+        try:
+            data = serializer.loads(token, max_age=cookie_max_age)
+            return data.get("ok") is True
+        except (BadSignature, SignatureExpired):
+            return False
+
+    def _make_auth_response(payload: dict) -> Response:
+        resp = make_response(jsonify(payload))
+        token = serializer.dumps({"ok": True})
+        is_https = request.scheme == "https" or request.headers.get("X-Forwarded-Proto") == "https"
+        resp.set_cookie(
+            cookie_name,
+            token,
+            max_age=cookie_max_age,
+            httponly=True,
+            samesite="Lax",
+            secure=is_https,
+        )
+        return resp
+
+    @app.before_request
+    def _auth_guard():
+        path = request.path
+        if not path.startswith("/api/"):
+            return None
+        if path.startswith("/api/auth/"):
+            return None
+        if not _is_authenticated():
+            return jsonify({"error": "请先输入访问口令", "code": "UNAUTHORIZED"}), 401
+        return None
+
+    @app.get("/")
+    def index():
+        return send_from_directory(STATIC_DIR, "index.html")
+
+    @app.get("/manifest.webmanifest")
+    def manifest():
+        return send_from_directory(
+            STATIC_DIR,
+            "manifest.webmanifest",
+            mimetype="application/manifest+json",
+        )
+
+    @app.get("/healthz")
+    def healthz():
+        return jsonify({"status": "ok"})
+
+    # ---------- Auth ----------
+
+    @app.get("/api/auth/status")
+    def auth_status():
+        initialized = db.has_access_code()
+        authed = _is_authenticated() if initialized else False
+        has_api_key = bool(db.get_settings().get("api_key")) if authed else False
+        return jsonify(
+            {
+                "initialized": initialized,
+                "authenticated": authed,
+                "has_api_key": has_api_key,
+            }
+        )
+
+    @app.post("/api/auth/setup")
+    def auth_setup():
+        if db.has_access_code():
+            return jsonify({"error": "访问口令已设置，请直接登录"}), 409
+        data = request.get_json(silent=True) or {}
+        code = (data.get("code") or "").strip()
+        if len(code) < 4:
+            return jsonify({"error": "访问口令至少需要 4 位"}), 400
+        db.set_access_code(code)
+        return _make_auth_response(
+            {
+                "initialized": True,
+                "authenticated": True,
+                "has_api_key": bool(db.get_settings().get("api_key")),
+            }
+        )
+
+    @app.post("/api/auth/login")
+    def auth_login():
+        if not db.has_access_code():
+            return jsonify({"error": "尚未设置访问口令，请先初始化"}), 400
+        data = request.get_json(silent=True) or {}
+        code = (data.get("code") or "").strip()
+        if not db.verify_access_code(code):
+            return jsonify({"error": "访问口令错误"}), 403
+        return _make_auth_response(
+            {
+                "initialized": True,
+                "authenticated": True,
+                "has_api_key": bool(db.get_settings().get("api_key")),
+            }
+        )
+
+    @app.post("/api/auth/logout")
+    def auth_logout():
+        resp = make_response(jsonify({"authenticated": False}))
+        resp.delete_cookie(cookie_name)
+        return resp
+
+    # ---------- Settings ----------
+
+    @app.get("/api/settings")
+    def get_settings():
+        s = db.get_settings(mask_key=True)
+        s["default_prompts"] = DEFAULT_PROMPTS
+        return jsonify(s)
+
+    @app.post("/api/settings")
+    def save_settings():
+        data = request.get_json(silent=True) or {}
+        new_code = (data.get("new_access_code") or "").strip()
+        if new_code:
+            if len(new_code) < 4:
+                return jsonify({"error": "新访问口令至少需要 4 位"}), 400
+            db.set_access_code(new_code)
+        db.update_settings(data)
+        s = db.get_settings(mask_key=True)
+        s["default_prompts"] = DEFAULT_PROMPTS
+        return jsonify(s)
+
+    # ---------- Articles ----------
+
+    @app.get("/api/articles")
+    def list_articles():
+        return jsonify(
+            {"articles": db.list_articles(), "total_usage": db.get_total_usage()}
+        )
+
+    @app.post("/api/articles")
+    def create_article():
+        data = request.get_json(silent=True) or {}
+        text = (data.get("text") or "").strip()
+        if not text:
+            return jsonify({"error": "文章内容不能为空"}), 400
+        lang = data.get("lang") or "auto"
+        if lang == "auto" or lang not in ("ja", "en", "ko"):
+            lang = detect_language(text)
+        raw_title = (data.get("title") or "").strip()
+        auto_title = not bool(raw_title)
+        if raw_title:
+            title = raw_title
+        else:
+            first_line = text.splitlines()[0].strip()
+            title = first_line[:24] + ("..." if len(first_line) > 24 else "")
+        settings = db.get_settings()
+        criteria_key = f"{lang}_criteria"
+        default_criteria = settings.get(criteria_key, "")
+        criteria = (data.get("criteria") or "").strip() or default_criteria
+        article_id = plugin.create_draft_article(
+            title=title,
+            lang=lang,
+            criteria=criteria,
+            raw_text=text,
+            auto_title=auto_title,
+        )
+        return jsonify({"id": article_id, "lang": lang}), 201
+
+    @app.post("/api/articles/<int:article_id>/parse")
+    def parse_article(article_id: int):
+        settings = db.get_settings()
+        if not (settings.get("api_key") or "").strip():
+            return jsonify({"error": "未配置 AI API Key，请先在设置中填写", "code": "NO_API_KEY"}), 400
+        data = request.get_json(silent=True) or {}
+        criteria = data.get("criteria")
+        ok = plugin.start_parse_article(article_id, criteria)
+        if not ok:
+            return jsonify({"error": "文章不存在"}), 404
+        return jsonify({"status": "parsing"})
+
+    @app.post("/api/articles/<int:article_id>/reparse_para")
+    def reparse_para(article_id: int):
+        settings = db.get_settings()
+        if not (settings.get("api_key") or "").strip():
+            return jsonify({"error": "未配置 AI API Key，请先在设置中填写", "code": "NO_API_KEY"}), 400
+        data = request.get_json(silent=True) or {}
+        para_idx = int(data.get("para_idx", -1))
+        criteria = data.get("criteria")
+        ok = plugin.reparse_paragraph(article_id, para_idx, criteria)
+        if not ok:
+            return jsonify({"error": "文章或段落不存在"}), 404
+        return jsonify({"status": "parsing"})
+
+    @app.get("/api/logs")
+    def get_logs():
+        if not plugin.log_path.exists():
+            return jsonify({"lines": []})
+        lines = plugin.log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        return jsonify({"lines": lines[-200:]})
+
+    @app.get("/api/articles/<int:article_id>")
+    def get_article(article_id: int):
+        article = db.get_article(article_id)
+        if not article:
+            return jsonify({"error": "文章不存在"}), 404
+        article["known_words"] = db.get_known_words(article["lang"])
+        return jsonify(article)
+
+    @app.post("/api/articles/<int:article_id>/reparse")
+    def reparse_article(article_id: int):
+        settings = db.get_settings()
+        if not (settings.get("api_key") or "").strip():
+            return jsonify({"error": "未配置 AI API Key，请先在设置中填写", "code": "NO_API_KEY"}), 400
+        data = request.get_json(silent=True) or {}
+        criteria = data.get("criteria")
+        ok = plugin.reparse_article(article_id, criteria)
+        if not ok:
+            return jsonify({"error": "文章不存在"}), 404
+        return jsonify({"status": "parsing"})
+
+    @app.post("/api/articles/<int:article_id>/cancel")
+    def cancel_article(article_id: int):
+        ok = plugin.cancel_article(article_id)
+        if not ok:
+            return jsonify({"error": "文章不存在"}), 404
+        return jsonify({"status": "canceled"})
+
+    @app.post("/api/articles/<int:article_id>/retry")
+    def retry_article(article_id: int):
+        ok = plugin.retry_article(article_id)
+        if not ok:
+            return jsonify({"error": "文章不存在"}), 404
+        return jsonify({"status": "retrying"})
+
+    @app.delete("/api/articles/<int:article_id>")
+    def delete_article(article_id: int):
+        if not db.delete_article(article_id):
+            return jsonify({"error": "文章不存在"}), 404
+        return jsonify({"deleted": True})
+
+    # ---------- Single-Word Lookup & Sentence Grammar ----------
+
+    @app.post("/api/lookup")
+    def api_lookup():
+        data = request.get_json(silent=True) or {}
+        article_id = data.get("article_id")
+        para_idx = data.get("para_idx")
+        sent_idx = data.get("sent_idx")
+        token_idx = data.get("token_idx")
+
+        article = db.get_article(int(article_id))
+        if not article:
+            return jsonify({"error": "文章不存在"}), 404
+        try:
+            sent = article["paragraphs"][para_idx]["sentences"][sent_idx]
+            raw_tok = sent["tk"][token_idx]
+        except (IndexError, KeyError, TypeError):
+            return jsonify({"error": "词元位置无效"}), 400
+
+        word = raw_tok if isinstance(raw_tok, str) else raw_tok.get("t", "")
+        if not word.strip():
+            return jsonify({"error": "空白字符无需查词"}), 400
+
+        try:
+            res, usage = lookup_token(
+                db.get_settings(), article["lang"], sent["orig"], word.strip()
+            )
+        except LLMError as exc:
+            return jsonify({"error": str(exc)}), 502
+
+        db.add_article_usage(int(article_id), usage)
+        merged = db.update_token(article_id, para_idx, sent_idx, token_idx, res)
+        return jsonify({"token": merged, "usage": usage})
+
+    @app.post("/api/lookup_selection")
+    def api_lookup_selection():
+        data = request.get_json(silent=True) or {}
+        article_id = int(data.get("article_id"))
+        para_idx = int(data.get("para_idx"))
+        sent_idx = int(data.get("sent_idx"))
+        selected = (data.get("text") or "").strip()
+        if not selected:
+            return jsonify({"error": "未选中文本"}), 400
+        article = db.get_article(article_id)
+        if not article:
+            return jsonify({"error": "文章不存在"}), 404
+        try:
+            sent = article["paragraphs"][para_idx]["sentences"][sent_idx]
+        except (IndexError, KeyError, TypeError):
+            return jsonify({"error": "句子位置无效"}), 400
+
+        try:
+            res, usage = lookup_token(
+                db.get_settings(), article["lang"], sent["orig"], selected
+            )
+        except LLMError as exc:
+            return jsonify({"error": str(exc)}), 502
+
+        db.add_article_usage(article_id, usage)
+        tok = {"t": selected}
+        for k in ("r", "b", "pos", "p", "m", "o"):
+            if res.get(k):
+                tok[k] = res[k]
+        if tok.get("b") == tok["t"]:
+            tok.pop("b", None)
+        db.insert_selection_token(article_id, para_idx, sent_idx, selected, tok)
+        return jsonify({"token": tok, "usage": usage, "sentence": sent["orig"]})
+
+    @app.post("/api/grammar")
+    def api_grammar():
+        data = request.get_json(silent=True) or {}
+        article_id = int(data.get("article_id"))
+        para_idx = int(data.get("para_idx"))
+        sent_idx = int(data.get("sent_idx"))
+
+        article = db.get_article(article_id)
+        if not article:
+            return jsonify({"error": "文章不存在"}), 404
+        try:
+            sent = article["paragraphs"][para_idx]["sentences"][sent_idx]
+        except (IndexError, KeyError, TypeError):
+            return jsonify({"error": "句子位置无效"}), 400
+
+        if sent.get("grammar"):
+            return jsonify({"grammar": sent["grammar"], "cached": True})
+
+        try:
+            grammar, usage = explain_grammar(
+                db.get_settings(), article["lang"], sent["orig"]
+            )
+        except LLMError as exc:
+            return jsonify({"error": str(exc)}), 502
+
+        db.add_article_usage(article_id, usage)
+        db.update_sentence_grammar(article_id, para_idx, sent_idx, grammar)
+        return jsonify({"grammar": grammar, "cached": False, "usage": usage})
+
+    # ---------- Vocabulary & Known Words ----------
+
+    @app.get("/api/vocab")
+    def get_vocab():
+        lang = request.args.get("lang")
+        return jsonify({"vocab": db.list_vocab(lang)})
+
+    @app.post("/api/vocab")
+    def add_vocab():
+        data = request.get_json(silent=True) or {}
+        if not data.get("word"):
+            return jsonify({"error": "缺少 word"}), 400
+        vid = db.add_vocab(data)
+        return jsonify({"id": vid}), 201
+
+    @app.delete("/api/vocab/<int:vocab_id>")
+    def remove_vocab(vocab_id: int):
+        if not db.delete_vocab(vocab_id):
+            return jsonify({"error": "生词不存在"}), 404
+        return jsonify({"deleted": True})
+
+    @app.get("/api/vocab/export")
+    def export_vocab():
+        lang = request.args.get("lang")
+        items = db.list_vocab(lang)
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(["Word", "Base", "Reading", "Pitch", "POS", "Meaning", "Origin", "Context"])
+        for item in items:
+            writer.writerow(
+                [
+                    item["word"],
+                    item["base_form"],
+                    item["reading"],
+                    item["pitch"],
+                    item["pos"],
+                    item["meaning"],
+                    item["origin"],
+                    item["context_sentence"],
+                ]
+            )
+        csv_bytes = ("\ufeff" + buf.getvalue()).encode("utf-8")
+        return Response(
+            csv_bytes,
+            mimetype="text/csv; charset=utf-8",
+            headers={"Content-Disposition": "attachment; filename=vocab.csv"},
+        )
+
+    @app.post("/api/known")
+    def mark_known():
+        data = request.get_json(silent=True) or {}
+        lang = data.get("lang") or "ja"
+        word = (data.get("word") or "").strip()
+        if not word:
+            return jsonify({"error": "缺少 word"}), 400
+        db.add_known_word(lang, word)
+        return jsonify({"known_words": db.get_known_words(lang)})
+
+    @app.delete("/api/known")
+    def unmark_known():
+        data = request.get_json(silent=True) or {}
+        lang = data.get("lang") or "ja"
+        word = (data.get("word") or "").strip()
+        if not word:
+            return jsonify({"error": "缺少 word"}), 400
+        db.remove_known_word(lang, word)
+        return jsonify({"known_words": db.get_known_words(lang)})
+
+    return app

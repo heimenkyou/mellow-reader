@@ -1,0 +1,1137 @@
+(() => {
+  const state = {
+    authInitialized: false,
+    authenticated: false,
+    hasApiKey: false,
+    defaultPrompts: {},
+    articles: [],
+    article: null,
+    knownSet: new Set(),
+    furiganaMode: localStorage.getItem("yomu_furigana") || "all", // all | target | off
+    showTrans: localStorage.getItem("yomu_trans") !== "off",
+    pollTimer: null,
+    importLang: "auto",
+    activeTokenEl: null,
+    selPayload: null,
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function showToast(msg, type = "info", duration = 2600) {
+    const box = $("toast-container");
+    const el = document.createElement("div");
+    el.className = `toast ${type}`;
+    el.textContent = msg;
+    box.appendChild(el);
+    setTimeout(() => {
+      el.style.opacity = "0";
+      el.style.transition = "opacity 0.2s";
+      setTimeout(() => el.remove(), 220);
+    }, duration);
+  }
+
+  function confirmDialog(title, message, { confirmText = "确定", danger = false } = {}) {
+    return new Promise((resolve) => {
+      const modal = $("modal-confirm");
+      $("confirm-title").textContent = title;
+      $("confirm-msg").textContent = message;
+      const okBtn = $("confirm-ok");
+      const cancelBtn = $("confirm-cancel");
+      okBtn.textContent = confirmText;
+      okBtn.classList.toggle("danger-btn", danger);
+      modal.classList.remove("hidden");
+
+      const cleanup = (val) => {
+        modal.classList.add("hidden");
+        okBtn.removeEventListener("click", onOk);
+        cancelBtn.removeEventListener("click", onCancel);
+        modal.removeEventListener("click", onBackdrop);
+        resolve(val);
+      };
+      const onOk = () => cleanup(true);
+      const onCancel = () => cleanup(false);
+      const onBackdrop = (e) => {
+        if (e.target === modal) cleanup(false);
+      };
+      okBtn.addEventListener("click", onOk);
+      cancelBtn.addEventListener("click", onCancel);
+      modal.addEventListener("click", onBackdrop);
+    });
+  }
+
+  async function withBtnLoading(btn, loadingText, fn) {
+    if (!btn || btn.disabled) return;
+    const orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = loadingText;
+    try {
+      return await fn();
+    } finally {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
+  }
+
+  async function api(url, opts = {}) {
+    const res = await fetch(url, {
+      headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+      ...opts,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (res.status === 401 && data.code === "UNAUTHORIZED") {
+        state.authenticated = false;
+        showAuthGate();
+      }
+      const err = new Error(data.error || `请求失败 (${res.status})`);
+      err.code = data.code;
+      throw err;
+    }
+    return data;
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function hasKanji(str) {
+    return /[\u4e00-\u9faf\u3400-\u4dbf々]/.test(str);
+  }
+
+  function buildRubyHtml(surface, topText, lang) {
+    if (!topText) return escapeHtml(surface);
+    if (lang === "ja" && hasKanji(surface)) {
+      let sEnd = surface.length;
+      let rEnd = topText.length;
+      while (sEnd > 0 && rEnd > 0 && surface[sEnd - 1] === topText[rEnd - 1]) {
+        sEnd--;
+        rEnd--;
+      }
+      const base = surface.slice(0, sEnd);
+      const tail = surface.slice(sEnd);
+      const rt = topText.slice(0, rEnd);
+      if (base && rt) {
+        return `<ruby>${escapeHtml(base)}<rt>${escapeHtml(rt)}</rt></ruby>${escapeHtml(tail)}`;
+      }
+    }
+    return `<ruby>${escapeHtml(surface)}<rt>${escapeHtml(topText)}</rt></ruby>`;
+  }
+
+  function speak(text, lang) {
+    if (!("speechSynthesis" in window)) return;
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = lang === "ja" ? "ja-JP" : lang === "ko" ? "ko-KR" : "en-US";
+    u.rate = 0.95;
+    window.speechSynthesis.speak(u);
+  }
+
+  function detectLangClient(text) {
+    if (/[\u3040-\u30ff]/.test(text)) return "ja";
+    if (/[\uac00-\ud7af]/.test(text)) return "ko";
+    if (/[\u4e00-\u9faf]/.test(text)) return "ja";
+    return "en";
+  }
+
+  function langLabel(lang) {
+    return lang === "ja" ? "日语" : lang === "ko" ? "韩语" : "英语";
+  }
+
+  // ---------- Auth & Workspace ----------
+
+  function showAuthGate() {
+    $("view-auth").classList.remove("hidden");
+    $("workspace").classList.add("hidden");
+    $("auth-err").classList.add("hidden");
+    $("inp-auth-code").value = "";
+    if (!state.authInitialized) {
+      $("auth-title").textContent = "首次使用 · 设置访问口令";
+      $("auth-desc").textContent = "为防止他人使用你的 API Key，请先设置一个访问口令（至少 4 位）";
+      $("btn-auth-submit").textContent = "设置并进入";
+    } else {
+      $("auth-title").textContent = "输入访问口令";
+      $("auth-desc").textContent = "请输入访问口令以解锁你的个人阅读器";
+      $("btn-auth-submit").textContent = "进入阅读器";
+    }
+  }
+
+  async function enterWorkspace() {
+    $("view-auth").classList.add("hidden");
+    $("workspace").classList.remove("hidden");
+    $("api-key-warning").classList.toggle("hidden", state.hasApiKey);
+    await loadArticles();
+    if (!state.article && state.articles.length) {
+      openArticle(state.articles[0].id);
+    }
+  }
+
+  function toggleSidebar(force) {
+    const ws = $("workspace");
+    const isMobile = window.innerWidth <= 860;
+    if (isMobile) {
+      const open = force !== undefined ? force : !ws.classList.contains("sidebar-open");
+      ws.classList.toggle("sidebar-open", open);
+      $("sidebar-backdrop").classList.toggle("hidden", !open);
+    } else {
+      const collapsed = force !== undefined ? !force : !ws.classList.contains("sidebar-collapsed");
+      ws.classList.toggle("sidebar-collapsed", collapsed);
+    }
+  }
+
+  // ---------- Sidebar Article List ----------
+
+  async function loadArticles() {
+    const data = await api("/api/articles");
+    state.articles = data.articles || [];
+    const tu = data.total_usage || {};
+    const totalTok = (tu.prompt_tokens || 0) + (tu.completion_tokens || 0);
+    $("sidebar-footer").textContent = `累计花费: ¥${Number(tu.cost_rmb || 0).toFixed(4)} · ${totalTok.toLocaleString()} tok`;
+    const list = $("article-list");
+    if (!state.articles.length) {
+      list.innerHTML = `<div class="muted" style="padding:20px 8px;text-align:center;">暂无文章，点击上方「+ 导入」</div>`;
+      return;
+    }
+    list.innerHTML = state.articles
+      .map((a) => {
+        const active = state.article && state.article.id === a.id ? "active" : "";
+        const statusLabel =
+          a.status === "draft"
+            ? "未解析"
+            : a.status === "parsing"
+            ? `${a.done_paras}/${a.total_paras}段`
+            : a.status === "partial"
+            ? `部分失败`
+            : "已就绪";
+        const costStr = a.cost_rmb > 0 ? `¥${Number(a.cost_rmb).toFixed(4)}` : "";
+        return `
+          <div class="side-item ${active}" data-id="${a.id}">
+            <div style="min-width:0;flex:1;">
+              <div class="side-item-title">${escapeHtml(a.title)}</div>
+              <div class="side-item-meta">
+                <span class="badge ${a.lang}">${langLabel(a.lang)}</span>
+                <span>${statusLabel}</span>
+                ${costStr ? `<span>${costStr}</span>` : ""}
+              </div>
+            </div>
+            <button class="side-del" data-id="${a.id}" title="删除">&times;</button>
+          </div>
+        `;
+      })
+      .join("");
+
+    list.querySelectorAll(".side-item").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        if (e.target.closest(".side-del")) return;
+        openArticle(Number(el.dataset.id));
+        if (window.innerWidth <= 860) toggleSidebar(false);
+      });
+    });
+
+    list.querySelectorAll(".side-del").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        if (!(await confirmDialog("删除文章", "确定永久删除这篇文章及其解析记录吗？", { confirmText: "删除", danger: true }))) return;
+        const delId = Number(btn.dataset.id);
+        await api(`/api/articles/${delId}`, { method: "DELETE" });
+        showToast("已删除文章", "success");
+        if (state.article && state.article.id === delId) {
+          state.article = null;
+          $("reader-area").classList.add("hidden");
+          $("empty-state").classList.remove("hidden");
+          $("reader-controls").style.display = "none";
+          $("top-title").textContent = "选择或导入文章";
+        }
+        loadArticles();
+      });
+    });
+  }
+
+  // ---------- Reader ----------
+
+  async function openArticle(id) {
+    if (state.pollTimer) {
+      clearInterval(state.pollTimer);
+      state.pollTimer = null;
+    }
+    await fetchAndRenderArticle(id);
+    loadArticles();
+    if (state.article && state.article.status === "parsing") {
+      startPolling(id);
+    }
+  }
+
+  function startPolling(id) {
+    if (state.pollTimer) clearInterval(state.pollTimer);
+    state.pollTimer = setInterval(async () => {
+      await fetchAndRenderArticle(id, true);
+      if (!state.article || state.article.status !== "parsing") {
+        clearInterval(state.pollTimer);
+        state.pollTimer = null;
+        loadArticles();
+      }
+    }, 1200);
+  }
+
+  async function fetchAndRenderArticle(id, silent = false) {
+    try {
+      const article = await api(`/api/articles/${id}`);
+      state.article = article;
+      state.knownSet = new Set(article.known_words || []);
+      $("empty-state").classList.add("hidden");
+      $("reader-area").classList.remove("hidden");
+      $("reader-controls").style.display = "flex";
+      $("top-title").textContent = article.title;
+
+      if (!$("modal-info").classList.contains("hidden")) {
+        populateInfoModal(article, false);
+      }
+
+      updateControlButtons();
+      renderReader();
+    } catch (err) {
+      if (!silent) showToast(err.message, "error");
+    }
+  }
+
+  function updateControlButtons() {
+    const fLabels = { all: "注音·全", target: "注音·生", off: "注音·关" };
+    const btnF = $("btn-furigana");
+    btnF.textContent = fLabels[state.furiganaMode];
+    btnF.classList.toggle("active", state.furiganaMode !== "off");
+
+    const btnT = $("btn-trans");
+    btnT.textContent = state.showTrans ? "译文" : "译文·关";
+    btnT.classList.toggle("active", state.showTrans);
+  }
+
+  function isKnownToken(tok) {
+    if (!tok || typeof tok === "string") return false;
+    return state.knownSet.has(tok.t) || (tok.b && state.knownSet.has(tok.b));
+  }
+
+  function renderReader() {
+    const a = state.article;
+    if (!a) return;
+
+    const draftPanel = $("draft-panel");
+    const banner = $("parse-banner");
+    const cancelBtn = $("btn-cancel-parse");
+    const retryBtn = $("btn-retry-parse");
+    const fillEl = $("parse-progress-fill");
+
+    const pct = a.total_paras ? Math.round((a.done_paras / a.total_paras) * 100) : 0;
+    fillEl.style.width = `${pct}%`;
+
+    if (a.status === "draft") {
+      draftPanel.classList.remove("hidden");
+      $("draft-criteria").value = a.criteria || "";
+      banner.classList.add("hidden");
+    } else if (a.status === "parsing") {
+      draftPanel.classList.add("hidden");
+      banner.classList.remove("hidden");
+      cancelBtn.classList.remove("hidden");
+      retryBtn.classList.add("hidden");
+      $("parse-status-text").textContent = `⏳ 解析中 ${a.done_paras} / ${a.total_paras} 段 (${pct}%)`;
+    } else if (a.status === "partial") {
+      draftPanel.classList.add("hidden");
+      banner.classList.remove("hidden");
+      cancelBtn.classList.add("hidden");
+      retryBtn.classList.remove("hidden");
+      $("parse-status-text").textContent = `⚠️ 未完成（已完成 ${a.done_paras} / ${a.total_paras} 段）`;
+    } else {
+      draftPanel.classList.add("hidden");
+      banner.classList.add("hidden");
+    }
+
+    const container = $("reader-content");
+    container.dataset.lang = a.lang;
+    container.classList.toggle("no-furigana", state.furiganaMode === "off" || a.lang === "en");
+
+    container.innerHTML = (a.paragraphs || [])
+      .map((para, pIdx) => {
+        const sentsHtml = (para.sentences || [])
+          .map((sent, sIdx) => {
+            const tokensHtml = (sent.tk || [])
+              .map((tok, tIdx) => {
+                if (typeof tok === "string") {
+                  if (!tok.trim()) return escapeHtml(tok);
+                  return `<span class="tok" data-p="${pIdx}" data-s="${sIdx}" data-t="${tIdx}">${escapeHtml(tok)}</span>`;
+                }
+                const known = isKnownToken(tok);
+                const isTarget = Boolean(tok.m) && !known;
+                let inner = escapeHtml(tok.t);
+
+                // Above-word annotation: kanji furigana / Korean hanja (r) OR loanword origin (o)
+                const validR =
+                  tok.r &&
+                  tok.r !== tok.t &&
+                  (a.lang !== "ja" || hasKanji(tok.t));
+                const topAnno = (validR ? tok.r : "") || (a.lang !== "en" ? tok.o : "");
+                if (a.lang !== "en" && topAnno) {
+                  const showRuby =
+                    state.furiganaMode === "all" ||
+                    (state.furiganaMode === "target" && isTarget);
+                  if (showRuby) inner = buildRubyHtml(tok.t, topAnno, a.lang);
+                }
+
+                const cls = isTarget ? "tok is-target" : "tok";
+                return `<span class="${cls}" data-p="${pIdx}" data-s="${sIdx}" data-t="${tIdx}">${inner}</span>`;
+              })
+              .join("");
+
+            const trHtml =
+              state.showTrans && sent.tr
+                ? `<div class="sent-tr">${escapeHtml(sent.tr)}</div>`
+                : "";
+
+            const hasGrammar = Array.isArray(sent.grammar) && sent.grammar.length > 0;
+            return `
+              <div class="sent-block" data-p="${pIdx}" data-s="${sIdx}">
+                <div class="sent-row">
+                  <div class="sent-text">${tokensHtml}</div>
+                  <div class="sent-tools" style="${hasGrammar ? "opacity:1;" : ""}">
+                    <button class="icon-btn btn-sent-speak" title="朗读整句" data-p="${pIdx}" data-s="${sIdx}">🔊</button>
+                    <button class="small-btn btn-sent-grammar ${hasGrammar ? "has-grammar" : ""}" title="${hasGrammar ? "已解析（点击查看）" : "语法解析"}" data-p="${pIdx}" data-s="${sIdx}">${hasGrammar ? "语法 ✓" : "语法"}</button>
+                  </div>
+                </div>
+                ${trHtml}
+              </div>
+            `;
+          })
+          .join("");
+
+        const pState =
+          para.status === "error"
+            ? "error"
+            : para.status === "pending" && a.status === "parsing"
+            ? "parsing"
+            : para.status === "done"
+            ? "done"
+            : "draft";
+        const pillHtml =
+          pState === "parsing"
+            ? `<span class="para-pill parsing">⏳ 第 ${pIdx + 1} 段 · AI 解析中…</span>`
+            : pState === "error"
+            ? `<span class="para-pill error">❌ 第 ${pIdx + 1} 段 · 解析失败</span>`
+            : "";
+        const topActionHtml =
+          pState === "parsing"
+            ? `<button class="small-btn" disabled>解析中…</button>`
+            : pState === "error"
+            ? `<button class="small-btn btn-reparse-para" data-p="${pIdx}">重试本段</button>`
+            : "";
+        const footHtml =
+          pState === "done"
+            ? `<div class="para-foot"><button class="small-btn btn-reparse-para" data-p="${pIdx}">↻ 重新解析本段</button></div>`
+            : "";
+
+        return `
+          <div class="para-block" data-status="${pState}">
+            ${pillHtml || topActionHtml ? `<div class="para-head">${pillHtml || "<span></span>"}${topActionHtml}</div>` : ""}
+            ${sentsHtml}
+            ${footHtml}
+          </div>
+        `;
+      })
+      .join("");
+
+    bindReaderEvents();
+  }
+
+  function bindReaderEvents() {
+    const container = $("reader-content");
+    const tip = $("hover-tip");
+    const canHover = window.matchMedia("(hover: hover)").matches;
+
+    container.querySelectorAll(".tok").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        const sel = window.getSelection();
+        if (sel && sel.toString().trim().length > 0) return;
+        e.stopPropagation();
+        tip.classList.add("hidden");
+        const p = Number(el.dataset.p);
+        const s = Number(el.dataset.s);
+        const t = Number(el.dataset.t);
+        if (state.activeTokenEl) state.activeTokenEl.classList.remove("is-active");
+        state.activeTokenEl = el;
+        el.classList.add("is-active");
+        openTokenSheet(p, s, t);
+      });
+
+      if (canHover) {
+        el.addEventListener("mouseenter", () => {
+          const p = Number(el.dataset.p);
+          const s = Number(el.dataset.s);
+          const t = Number(el.dataset.t);
+          const tok = state.article?.paragraphs?.[p]?.sentences?.[s]?.tk?.[t];
+          if (!tok || typeof tok === "string" || !tok.m) return;
+          const rect = el.getBoundingClientRect();
+          tip.innerHTML = `
+            <div class="tip-head">${escapeHtml(tok.t)} ${tok.r ? `(${escapeHtml(tok.r)})` : ""} ${escapeHtml(tok.p || "")}</div>
+            <div class="tip-sub">${tok.pos ? `[${escapeHtml(tok.pos)}] ` : ""}${escapeHtml(tok.m)}</div>
+          `;
+          tip.classList.remove("hidden");
+          const top = Math.max(8, rect.top - tip.offsetHeight - 8);
+          const left = Math.min(window.innerWidth - tip.offsetWidth - 12, Math.max(12, rect.left));
+          tip.style.top = `${top}px`;
+          tip.style.left = `${left}px`;
+        });
+        el.addEventListener("mouseleave", () => tip.classList.add("hidden"));
+      }
+    });
+
+    container.querySelectorAll(".btn-sent-speak").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const sent = state.article.paragraphs[btn.dataset.p].sentences[btn.dataset.s];
+        speak(sent.orig, state.article.lang);
+      });
+    });
+
+    container.querySelectorAll(".btn-sent-grammar").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        openGrammarSheet(Number(btn.dataset.p), Number(btn.dataset.s));
+      });
+    });
+
+    container.querySelectorAll(".btn-reparse-para").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const pIdx = Number(btn.dataset.p);
+        if (!state.hasApiKey) {
+          showToast("请先在设置中填写 AI API Key", "warn");
+          openSettingsModal();
+          return;
+        }
+        await withBtnLoading(btn, "提交中…", async () => {
+          try {
+            await api(`/api/articles/${state.article.id}/reparse_para`, {
+              method: "POST",
+              body: JSON.stringify({ para_idx: pIdx }),
+            });
+            showToast(`已提交第 ${pIdx + 1} 段重新解析`, "success");
+            openArticle(state.article.id);
+          } catch (err) {
+            showToast(err.message, "error");
+          }
+        });
+      });
+    });
+
+    let pressTimer = null;
+    container.querySelectorAll(".sent-text").forEach((el) => {
+      el.addEventListener("touchstart", () => {
+        const block = el.closest(".sent-block");
+        pressTimer = setTimeout(() => {
+          const sel = window.getSelection();
+          if (sel && sel.toString().trim()) return;
+          openGrammarSheet(Number(block.dataset.p), Number(block.dataset.s));
+        }, 600);
+      }, { passive: true });
+      el.addEventListener("touchend", () => clearTimeout(pressTimer));
+      el.addEventListener("touchmove", () => clearTimeout(pressTimer));
+    });
+  }
+
+  // ---------- Text Selection (划词查词) ----------
+
+  function checkTextSelection() {
+    const selBtn = $("sel-btn");
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !state.article) {
+      selBtn.classList.add("hidden");
+      state.selPayload = null;
+      return;
+    }
+    const text = sel.toString().trim();
+    if (!text || text.length > 80) {
+      selBtn.classList.add("hidden");
+      return;
+    }
+    const anchorEl = sel.anchorNode?.nodeType === 3 ? sel.anchorNode.parentElement : sel.anchorNode;
+    const sentBlock = anchorEl?.closest?.(".sent-block");
+    if (!sentBlock || !sentBlock.closest("#reader-content")) {
+      selBtn.classList.add("hidden");
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    const rect = range.getBoundingClientRect();
+    state.selPayload = {
+      article_id: state.article.id,
+      para_idx: Number(sentBlock.dataset.p),
+      sent_idx: Number(sentBlock.dataset.s),
+      text,
+    };
+    const label = text.length > 12 ? text.slice(0, 12) + "..." : text;
+    selBtn.textContent = `查选词「${label}」`;
+    selBtn.classList.remove("hidden");
+    const top = Math.max(8, rect.top - 40);
+    const left = Math.min(window.innerWidth - selBtn.offsetWidth - 12, Math.max(12, rect.left));
+    selBtn.style.top = `${top}px`;
+    selBtn.style.left = `${left}px`;
+  }
+
+  document.addEventListener("mouseup", () => setTimeout(checkTextSelection, 20));
+  document.addEventListener("selectionchange", () => setTimeout(checkTextSelection, 80));
+
+  $("sel-btn").addEventListener("click", async (e) => {
+    e.stopPropagation();
+    const payload = state.selPayload;
+    if (!payload) return;
+    $("sel-btn").classList.add("hidden");
+    window.getSelection()?.removeAllRanges();
+    showSheet(`<div class="muted">AI 正在查询「${escapeHtml(payload.text)}」...</div>`);
+    try {
+      const res = await api("/api/lookup_selection", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      renderTokenCard(res.token, res.sentence, null);
+      fetchAndRenderArticle(state.article.id, true);
+    } catch (err) {
+      showSheet(`<div class="auth-err">${escapeHtml(err.message)}</div>`);
+    }
+  });
+
+  // ---------- Bottom Sheet ----------
+
+  function showSheet(html) {
+    $("sheet-body").innerHTML = html;
+    $("sheet-backdrop").classList.remove("hidden");
+    $("word-sheet").classList.remove("hidden");
+  }
+
+  function closeSheet() {
+    $("sheet-backdrop").classList.add("hidden");
+    $("word-sheet").classList.add("hidden");
+    if (state.activeTokenEl) {
+      state.activeTokenEl.classList.remove("is-active");
+      state.activeTokenEl = null;
+    }
+  }
+
+  function renderTokenCard(tok, sentenceOrig, loc) {
+    const a = state.article;
+    const known = isKnownToken(tok);
+    const wordKey = tok.b || tok.t;
+    const tags = [
+      tok.pos ? `<span class="badge">${escapeHtml(tok.pos)}</span>` : "",
+      tok.p ? `<span class="badge">${escapeHtml(tok.p)}</span>` : "",
+      tok.b ? `<span class="badge">原型: ${escapeHtml(tok.b)}</span>` : "",
+      tok.o ? `<span class="badge">原词: ${escapeHtml(tok.o)}</span>` : "",
+    ]
+      .filter(Boolean)
+      .join("");
+
+    const meaningHtml = tok.m
+      ? `<div class="sheet-meaning">${escapeHtml(tok.m)}</div>`
+      : `<div class="sheet-meaning muted">AI 预处理未标注此词，可点击下方按钮结合当前语境即时查询。</div>`;
+
+    showSheet(`
+      <div class="sheet-word-head">
+        <div>
+          <span class="sheet-word-main">${escapeHtml(tok.t)}</span>
+          ${tok.r ? `<span class="sheet-reading">${escapeHtml(tok.r)}</span>` : ""}
+        </div>
+        <button id="sheet-speak" class="pill-btn">🔊 发音</button>
+      </div>
+      ${tags ? `<div class="sheet-tags">${tags}</div>` : ""}
+      ${meaningHtml}
+      <div class="sheet-actions">
+        ${!tok.m && loc ? `<button id="sheet-ai-lookup" class="primary-btn">AI 临查此词</button>` : ""}
+        ${tok.m ? `<button id="sheet-add-vocab" class="primary-btn">+ 加入生词本</button>` : ""}
+        <button id="sheet-toggle-known" class="pill-btn">${known ? "取消熟词标记" : "我已认识"}</button>
+      </div>
+    `);
+
+    $("sheet-speak").addEventListener("click", () => speak(tok.t, a.lang));
+
+    const lookupBtn = $("sheet-ai-lookup");
+    if (lookupBtn && loc) {
+      lookupBtn.addEventListener("click", async () => {
+        lookupBtn.disabled = true;
+        lookupBtn.textContent = "查询中...";
+        try {
+          const res = await api("/api/lookup", {
+            method: "POST",
+            body: JSON.stringify({
+              article_id: a.id,
+              para_idx: loc.p,
+              sent_idx: loc.s,
+              token_idx: loc.t,
+            }),
+          });
+          a.paragraphs[loc.p].sentences[loc.s].tk[loc.t] = res.token;
+          fetchAndRenderArticle(a.id, true);
+          renderTokenCard(res.token, sentenceOrig, loc);
+        } catch (err) {
+          showToast(err.message, "error");
+          lookupBtn.disabled = false;
+          lookupBtn.textContent = "AI 临查此词";
+        }
+      });
+    }
+
+    const vocabBtn = $("sheet-add-vocab");
+    if (vocabBtn) {
+      vocabBtn.addEventListener("click", async () => {
+        await api("/api/vocab", {
+          method: "POST",
+          body: JSON.stringify({
+            lang: a.lang,
+            word: tok.t,
+            base_form: tok.b || "",
+            reading: tok.r || "",
+            pitch: tok.p || "",
+            pos: tok.pos || "",
+            meaning: tok.m || "",
+            origin: tok.o || "",
+            context_sentence: sentenceOrig,
+            article_id: a.id,
+          }),
+        });
+        vocabBtn.textContent = "已加入生词本 ✓";
+        vocabBtn.disabled = true;
+      });
+    }
+
+    $("sheet-toggle-known").addEventListener("click", async () => {
+      const method = known ? "DELETE" : "POST";
+      const res = await api("/api/known", {
+        method,
+        body: JSON.stringify({ lang: a.lang, word: wordKey }),
+      });
+      state.knownSet = new Set(res.known_words || []);
+      renderReader();
+      closeSheet();
+    });
+  }
+
+  function openTokenSheet(p, s, t) {
+    const sent = state.article.paragraphs[p].sentences[s];
+    const raw = sent.tk[t];
+    const tok = typeof raw === "string" ? { t: raw } : raw;
+    renderTokenCard(tok, sent.orig, { p, s, t });
+  }
+
+  function highlightGrammarSpans(orig, items) {
+    if (!items || !items.length) return escapeHtml(orig);
+    const ranges = [];
+    items.forEach((g, idx) => {
+      if (!g.span) return;
+      const pos = orig.indexOf(g.span);
+      if (pos === -1) return;
+      const end = pos + g.span.length;
+      if (!ranges.some((r) => pos < r.end && end > r.start)) {
+        ranges.push({ start: pos, end, idx });
+      }
+    });
+    ranges.sort((a, b) => a.start - b.start);
+    let html = "";
+    let cursor = 0;
+    for (const r of ranges) {
+      if (r.start > cursor) html += escapeHtml(orig.slice(cursor, r.start));
+      const c = `g-c${r.idx % 6}`;
+      html += `<span class="g-span ${c}" data-gidx="${r.idx}"><span class="g-badge ${c}">${r.idx + 1}</span>${escapeHtml(orig.slice(r.start, r.end))}</span>`;
+      cursor = r.end;
+    }
+    if (cursor < orig.length) html += escapeHtml(orig.slice(cursor));
+    return html;
+  }
+
+  async function openGrammarSheet(p, s) {
+    const a = state.article;
+    const sent = a.paragraphs[p].sentences[s];
+    showSheet(`
+      <div class="sheet-word-head">
+        <strong>整句解析</strong>
+        <div style="display:flex;gap:6px;">
+          <button id="sheet-reparse-para" class="small-btn">↻ 重新解析本段</button>
+          <button id="sheet-sent-speak" class="pill-btn">🔊 朗读</button>
+        </div>
+      </div>
+      <div id="grammar-sent-box" style="margin-bottom:10px;font-size:17px;line-height:1.75;">${escapeHtml(sent.orig)}</div>
+      ${sent.tr ? `<div class="muted" style="margin-bottom:12px;">${escapeHtml(sent.tr)}</div>` : ""}
+      <div id="grammar-box" class="muted">AI 语法分析中...</div>
+    `);
+    $("sheet-sent-speak").addEventListener("click", () => speak(sent.orig, a.lang));
+    $("sheet-reparse-para").addEventListener("click", async () => {
+      if (!state.hasApiKey) {
+        showToast("请先在设置中填写 AI API Key", "warn");
+        return openSettingsModal();
+      }
+      closeSheet();
+      await api(`/api/articles/${a.id}/reparse_para`, {
+        method: "POST",
+        body: JSON.stringify({ para_idx: p }),
+      });
+      showToast(`已提交第 ${p + 1} 段重新解析`, "success");
+      openArticle(a.id);
+    });
+
+    try {
+      const res = await api("/api/grammar", {
+        method: "POST",
+        body: JSON.stringify({ article_id: a.id, para_idx: p, sent_idx: s }),
+      });
+      sent.grammar = res.grammar;
+      const items = res.grammar || [];
+      $("grammar-sent-box").innerHTML = highlightGrammarSpans(sent.orig, items);
+      $("grammar-box").innerHTML = items.length
+        ? items
+            .map((g, idx) => {
+              const c = `g-c${idx % 6}`;
+              return `
+            <div class="grammar-item" data-gidx="${idx}">
+              <div class="grammar-pat"><span class="g-badge ${c}">${idx + 1}</span>${escapeHtml(g.pattern)} ${g.level ? `<span class="badge">${escapeHtml(g.level)}</span>` : ""}</div>
+              <div>${escapeHtml(g.meaning)}</div>
+              <div class="grammar-note">${escapeHtml(g.note)}</div>
+            </div>`;
+            })
+            .join("")
+        : `<div class="muted">未提取到特殊句型。</div>`;
+
+      const focusGrammar = (idx) => {
+        $("grammar-box").querySelectorAll(".grammar-item").forEach((el) => {
+          const match = Number(el.dataset.gidx) === idx;
+          el.classList.toggle("active", match);
+          if (match) el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        });
+      };
+      $("grammar-sent-box").querySelectorAll(".g-span").forEach((el) => {
+        el.addEventListener("click", () => focusGrammar(Number(el.dataset.gidx)));
+      });
+      $("grammar-box").querySelectorAll(".grammar-item").forEach((el) => {
+        el.addEventListener("click", () => focusGrammar(Number(el.dataset.gidx)));
+      });
+      fetchAndRenderArticle(a.id, true);
+    } catch (err) {
+      $("grammar-box").textContent = err.message;
+    }
+  }
+
+  // ---------- Vocab Modal ----------
+
+  async function loadVocab() {
+    const res = await api("/api/vocab");
+    const items = res.vocab || [];
+    const list = $("vocab-list");
+    if (!items.length) {
+      list.innerHTML = `<div class="muted" style="text-align:center;padding:30px 0;">生词本还是空的，阅读时点击词卡即可收藏。</div>`;
+      return;
+    }
+    list.innerHTML = items
+      .map(
+        (v) => `
+        <div class="vocab-card">
+          <div>
+            <div>
+              <strong>${escapeHtml(v.word)}</strong>
+              ${v.reading ? `<span class="sheet-reading">${escapeHtml(v.reading)}</span>` : ""}
+              ${v.pitch ? `<span class="badge">${escapeHtml(v.pitch)}</span>` : ""}
+              ${v.pos ? `<span class="badge">${escapeHtml(v.pos)}</span>` : ""}
+            </div>
+            <div style="margin:4px 0;">${escapeHtml(v.meaning)}</div>
+            ${v.context_sentence ? `<div class="muted">${escapeHtml(v.context_sentence)}</div>` : ""}
+          </div>
+          <button class="small-btn btn-del-vocab" data-id="${v.id}">移除</button>
+        </div>`
+      )
+      .join("");
+    list.querySelectorAll(".btn-del-vocab").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        await api(`/api/vocab/${btn.dataset.id}`, { method: "DELETE" });
+        loadVocab();
+      });
+    });
+  }
+
+  // ---------- Event Wiring ----------
+
+  $("btn-sidebar").addEventListener("click", () => toggleSidebar());
+  $("sidebar-backdrop").addEventListener("click", () => toggleSidebar(false));
+  $("sheet-backdrop").addEventListener("click", closeSheet);
+
+  $("btn-vocab").addEventListener("click", () => {
+    $("modal-vocab").classList.remove("hidden");
+    loadVocab();
+  });
+  $("btn-vocab-m").addEventListener("click", () => {
+    if (window.innerWidth <= 860) toggleSidebar(false);
+    $("modal-vocab").classList.remove("hidden");
+    loadVocab();
+  });
+
+  $("btn-furigana").addEventListener("click", () => {
+    const order = ["all", "target", "off"];
+    state.furiganaMode = order[(order.indexOf(state.furiganaMode) + 1) % order.length];
+    localStorage.setItem("yomu_furigana", state.furiganaMode);
+    updateControlButtons();
+    renderReader();
+  });
+
+  $("btn-trans").addEventListener("click", () => {
+    state.showTrans = !state.showTrans;
+    localStorage.setItem("yomu_trans", state.showTrans ? "on" : "off");
+    updateControlButtons();
+    renderReader();
+  });
+
+  function populateInfoModal(a, resetCriteria = true) {
+    if (!a) return;
+    const totalTok = (a.prompt_tokens || 0) + (a.completion_tokens || 0);
+    $("info-stats").innerHTML = `
+      <span class="badge ${a.lang}">${langLabel(a.lang)}</span>
+      <span class="badge">段落 ${a.done_paras}/${a.total_paras}</span>
+      <span class="badge">输入 ${a.prompt_tokens || 0} / 缓存 ${a.cached_tokens || 0} / 输出 ${a.completion_tokens || 0}</span>
+      <span class="badge">总计 ${totalTok.toLocaleString()} tok · ¥${Number(a.cost_rmb || 0).toFixed(4)}</span>
+    `;
+    if (resetCriteria) {
+      $("info-criteria").value = a.criteria || "";
+    }
+    const logsEl = $("info-logs");
+    logsEl.textContent = (a.logs || []).join("\n") || "暂无运行日志";
+    logsEl.scrollTop = logsEl.scrollHeight;
+  }
+
+  function openInfoModal() {
+    if (!state.article) return;
+    populateInfoModal(state.article, true);
+    $("modal-info").classList.remove("hidden");
+  }
+
+  $("btn-article-info").addEventListener("click", openInfoModal);
+  $("btn-open-logs").addEventListener("click", openInfoModal);
+
+  $("btn-cancel-parse").addEventListener("click", async () => {
+    if (!state.article) return;
+    await withBtnLoading($("btn-cancel-parse"), "取消中…", async () => {
+      await api(`/api/articles/${state.article.id}/cancel`, { method: "POST" });
+      showToast("已取消解析", "info");
+      fetchAndRenderArticle(state.article.id, true);
+      loadArticles();
+    });
+  });
+
+  $("btn-info-reparse").addEventListener("click", async () => {
+    if (!state.article) return;
+    if (!state.hasApiKey) {
+      showToast("请先在设置中填写 AI API Key", "warn");
+      openSettingsModal();
+      return;
+    }
+    if (!(await confirmDialog("重新解析全文", "确定按此标注要求重新解析整篇文章吗？"))) return;
+    const newCriteria = $("info-criteria").value.trim();
+    $("modal-info").classList.add("hidden");
+    await api(`/api/articles/${state.article.id}/reparse`, {
+      method: "POST",
+      body: JSON.stringify({ criteria: newCriteria }),
+    });
+    showToast("已开始重新解析全文", "success");
+    openArticle(state.article.id);
+  });
+
+  $("btn-start-parse").addEventListener("click", async () => {
+    if (!state.article) return;
+    if (!state.hasApiKey) {
+      showToast("请先在设置中填写 AI API Key（默认支持阿里百炼 qwen3.7-flash）", "warn");
+      openSettingsModal();
+      return;
+    }
+    const btn = $("btn-start-parse");
+    await withBtnLoading(btn, "提交中…", async () => {
+      try {
+        await api(`/api/articles/${state.article.id}/parse`, {
+          method: "POST",
+          body: JSON.stringify({ criteria: $("draft-criteria").value.trim() }),
+        });
+        openArticle(state.article.id);
+      } catch (err) {
+        showToast(err.message, "error");
+        if (err.code === "NO_API_KEY") openSettingsModal();
+      }
+    });
+  });
+
+  $("btn-retry-parse").addEventListener("click", async () => {
+    if (!state.article) return;
+    await api(`/api/articles/${state.article.id}/retry`, { method: "POST" });
+    openArticle(state.article.id);
+  });
+
+  document.querySelectorAll(".modal-close").forEach((btn) => {
+    btn.addEventListener("click", () => $(btn.dataset.close).classList.add("hidden"));
+  });
+
+  async function openSettingsModal() {
+    const s = await api("/api/settings");
+    state.hasApiKey = Boolean(s.has_api_key);
+    state.defaultPrompts = s.default_prompts || {};
+    $("api-key-warning").classList.toggle("hidden", state.hasApiKey);
+    $("set-api-base").value = s.api_base || "";
+    $("set-api-key").value = s.api_key || "";
+    $("set-model").value = s.model || "";
+    $("set-ja-criteria").value = s.ja_criteria || "";
+    $("set-en-criteria").value = s.en_criteria || "";
+    $("set-ko-criteria").value = s.ko_criteria || "";
+    $("set-prompt-ja").value = s.prompt_ja || state.defaultPrompts.ja || "";
+    $("set-prompt-en").value = s.prompt_en || state.defaultPrompts.en || "";
+    $("set-prompt-ko").value = s.prompt_ko || state.defaultPrompts.ko || "";
+    $("set-prompt-lookup").value = s.prompt_lookup || state.defaultPrompts.lookup || "";
+    $("set-prompt-grammar").value = s.prompt_grammar || state.defaultPrompts.grammar || "";
+    $("set-new-code").value = "";
+    $("modal-settings").classList.remove("hidden");
+  }
+
+  document.querySelectorAll(".btn-reset-prompt").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const k = btn.dataset.key;
+      const def = state.defaultPrompts[k];
+      if (!def) return;
+      $(`set-prompt-${k}`).value = def;
+      showToast("已恢复默认提示词模板", "info");
+    });
+  });
+
+  $("api-key-warning").addEventListener("click", openSettingsModal);
+  $("btn-settings").addEventListener("click", openSettingsModal);
+  $("btn-settings-m").addEventListener("click", () => {
+    if (window.innerWidth <= 860) toggleSidebar(false);
+    openSettingsModal();
+  });
+
+  $("btn-new-article").addEventListener("click", () => {
+    $("inp-title").value = "";
+    $("inp-criteria").value = "";
+    $("inp-text").value = "";
+    $("lang-detect-hint").textContent = "";
+    state.importLang = "auto";
+    document.querySelectorAll(".seg-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.lang === "auto");
+    });
+    $("modal-import").classList.remove("hidden");
+  });
+
+  $("inp-text").addEventListener("input", () => {
+    const val = $("inp-text").value.trim();
+    if (!val) {
+      $("lang-detect-hint").textContent = "";
+      return;
+    }
+    const detected = detectLangClient(val);
+    $("lang-detect-hint").textContent = `（自动识别：${langLabel(detected)}）`;
+  });
+
+  document.querySelectorAll(".seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".seg-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.importLang = btn.dataset.lang;
+    });
+  });
+
+  $("btn-submit-article").addEventListener("click", async () => {
+    const text = $("inp-text").value.trim();
+    if (!text) return showToast("请粘贴文章正文", "warn");
+    const btn = $("btn-submit-article");
+    await withBtnLoading(btn, "保存中…", async () => {
+      try {
+        const res = await api("/api/articles", {
+          method: "POST",
+          body: JSON.stringify({
+            lang: state.importLang,
+            title: $("inp-title").value.trim(),
+            criteria: $("inp-criteria").value.trim(),
+            text,
+          }),
+        });
+        $("modal-import").classList.add("hidden");
+        showToast("文章已保存", "success");
+        openArticle(res.id);
+        if (window.innerWidth <= 860) toggleSidebar(false);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+  });
+
+  $("btn-save-settings").addEventListener("click", async () => {
+    await withBtnLoading($("btn-save-settings"), "保存中…", async () => {
+      try {
+        const saved = await api("/api/settings", {
+          method: "POST",
+          body: JSON.stringify({
+            api_base: $("set-api-base").value.trim(),
+            api_key: $("set-api-key").value.trim(),
+            model: $("set-model").value.trim(),
+            ja_criteria: $("set-ja-criteria").value.trim(),
+            en_criteria: $("set-en-criteria").value.trim(),
+            ko_criteria: $("set-ko-criteria").value.trim(),
+            prompt_ja: $("set-prompt-ja").value,
+            prompt_en: $("set-prompt-en").value,
+            prompt_ko: $("set-prompt-ko").value,
+            prompt_lookup: $("set-prompt-lookup").value,
+            prompt_grammar: $("set-prompt-grammar").value,
+            new_access_code: $("set-new-code").value.trim(),
+          }),
+        });
+        state.hasApiKey = Boolean(saved.has_api_key);
+        $("api-key-warning").classList.toggle("hidden", state.hasApiKey);
+        $("modal-settings").classList.add("hidden");
+        showToast("设置已保存", "success");
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+  });
+
+  $("btn-logout").addEventListener("click", async () => {
+    await api("/api/auth/logout", { method: "POST" });
+    state.authenticated = false;
+    $("modal-settings").classList.add("hidden");
+    showAuthGate();
+  });
+
+  async function submitAuth() {
+    const code = $("inp-auth-code").value.trim();
+    const errEl = $("auth-err");
+    errEl.classList.add("hidden");
+    const endpoint = state.authInitialized ? "/api/auth/login" : "/api/auth/setup";
+    try {
+      const res = await api(endpoint, {
+        method: "POST",
+        body: JSON.stringify({ code }),
+      });
+      state.authInitialized = res.initialized;
+      state.authenticated = res.authenticated;
+      state.hasApiKey = Boolean(res.has_api_key);
+      await enterWorkspace();
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    }
+  }
+
+  $("btn-auth-submit").addEventListener("click", submitAuth);
+  $("inp-auth-code").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") submitAuth();
+  });
+
+  (async function init() {
+    try {
+      const st = await api("/api/auth/status");
+      state.authInitialized = Boolean(st.initialized);
+      state.authenticated = Boolean(st.authenticated);
+      state.hasApiKey = Boolean(st.has_api_key);
+      if (state.authenticated) {
+        await enterWorkspace();
+      } else {
+        showAuthGate();
+      }
+    } catch (err) {
+      showAuthGate();
+    }
+  })();
+})();

@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#f6f5ec" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>Yomu · AI 外语阅读器</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <!-- Auth Gate -->
+  <div id="view-auth" class="container hidden">
+    <div class="auth-card">
+      <h2 id="auth-title">验证访问口令</h2>
+      <p id="auth-desc" class="muted">请输入访问口令以保护你的个人文章与 API Key</p>
+      <div class="form-group" style="margin-top:16px;">
+        <input id="inp-auth-code" type="password" placeholder="输入至少 4 位口令" autocomplete="current-password" />
+      </div>
+      <div id="auth-err" class="auth-err hidden"></div>
+      <button id="btn-auth-submit" class="primary-btn" style="width:100%;">进入阅读器</button>
+    </div>
+  </div>
+
+  <!-- Main Workspace (Sidebar + Reader) -->
+  <div id="workspace" class="workspace hidden">
+    <div id="sidebar-backdrop" class="backdrop hidden"></div>
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-header">
+        <span class="brand">Yomu 阅读器</span>
+        <button id="btn-new-article" class="primary-btn" style="padding:6px 12px;font-size:13px;">+ 导入</button>
+      </div>
+      <div id="article-list" class="sidebar-list"></div>
+      <div id="sidebar-mobile-actions" class="sidebar-mobile-actions">
+        <button id="btn-vocab-m" class="pill-btn" style="flex:1;">📖 生词本</button>
+        <button id="btn-settings-m" class="pill-btn" style="flex:1;">⚙️ 设置</button>
+      </div>
+      <div id="sidebar-footer" class="sidebar-footer">累计花费: ¥0.0000 · 0 tok</div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="btn-sidebar" class="icon-btn" title="切换文章列表" aria-label="切换文章列表">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <h1 id="top-title" class="top-title">选择或导入文章</h1>
+        </div>
+        <div class="topbar-actions" id="reader-controls" style="display:none;">
+          <button id="btn-furigana" class="pill-btn" title="切换上方注音/汉字/原词">注音</button>
+          <button id="btn-trans" class="pill-btn" title="切换译文显示">译文</button>
+          <button id="btn-article-info" class="icon-btn" title="解析详情与日志" aria-label="解析详情与日志">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
+          </button>
+        </div>
+        <div class="topbar-right">
+          <button id="btn-vocab" class="icon-btn" title="生词本" aria-label="生词本">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          </button>
+          <button id="btn-settings" class="icon-btn" title="设置" aria-label="设置">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <main class="reader-container">
+        <div id="api-key-warning" class="warn-banner hidden">
+          <span>⚠️ 尚未配置 AI API Key（默认阿里百炼 qwen3.7-flash），点此前往填写</span>
+        </div>
+
+        <div id="empty-state" class="empty-state">
+          <p class="muted">在左侧选择文章，或点击「+ 导入」粘贴日语 / 英语 / 韩语文章开始阅读。</p>
+        </div>
+
+        <div id="reader-area" class="hidden">
+          <div class="reader-hint">单击词元查词 · 划选任意片段兜底查词 · 长按句子或点「语法」拆解</div>
+
+          <div id="draft-panel" class="parse-banner hidden" style="background:var(--surface);border:1px solid var(--border);color:var(--ink);">
+            <div class="parse-banner-row" style="margin-bottom:8px;">
+              <strong>文章已保存（未解析）</strong>
+              <button id="btn-start-parse" class="primary-btn" style="padding:6px 14px;font-size:13px;">开始 AI 解析</button>
+            </div>
+            <textarea id="draft-criteria" rows="2" style="width:100%;border:1px solid var(--border);border-radius:8px;padding:7px 9px;font-size:13px;font-family:inherit;" placeholder="本次解析的标注要求..."></textarea>
+          </div>
+
+          <div id="parse-banner" class="parse-banner hidden">
+            <div class="parse-banner-row">
+              <span id="parse-status-text">⏳ 解析中...</span>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <button id="btn-open-logs" class="small-btn">日志</button>
+                <button id="btn-cancel-parse" class="small-btn hidden" style="color:var(--danger);">取消</button>
+                <button id="btn-retry-parse" class="small-btn hidden">继续解析</button>
+              </div>
+            </div>
+            <div id="parse-progress-track" class="progress-track">
+              <div id="parse-progress-fill" class="progress-fill" style="width:0%;"></div>
+            </div>
+          </div>
+
+          <article id="reader-content" class="reader-content"></article>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Toast & Custom Confirm -->
+  <div id="toast-container" class="toast-container"></div>
+  <div id="modal-confirm" class="modal hidden" style="z-index:80;">
+    <div class="modal-card" style="max-width:380px;">
+      <div class="modal-header" style="margin-bottom:8px;">
+        <h3 id="confirm-title">确认操作</h3>
+      </div>
+      <p id="confirm-msg" class="muted" style="margin:0 0 18px;font-size:14px;color:var(--ink);"></p>
+      <div class="modal-footer" style="margin-top:0;">
+        <button id="confirm-cancel" class="pill-btn">取消</button>
+        <button id="confirm-ok" class="primary-btn">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Floating Selection Lookup Button -->
+  <button id="sel-btn" class="sel-btn hidden"></button>
+
+  <!-- Hover Tooltip (Desktop) -->
+  <div id="hover-tip" class="hover-tip hidden"></div>
+
+  <!-- Word / Grammar Bottom Sheet -->
+  <div id="sheet-backdrop" class="backdrop hidden"></div>
+  <section id="word-sheet" class="bottom-sheet hidden" role="dialog" aria-modal="true">
+    <div class="sheet-handle"></div>
+    <div id="sheet-body" class="sheet-body"></div>
+  </section>
+
+  <!-- Article Info & Logs Modal -->
+  <div id="modal-info" class="modal hidden">
+    <div class="modal-card" style="max-width:580px;">
+      <div class="modal-header">
+        <h3>文章详情与日志</h3>
+        <button class="icon-btn modal-close" data-close="modal-info">&times;</button>
+      </div>
+      <div id="info-stats" class="info-stats"></div>
+      <div class="form-group">
+        <label>本篇标注要求（修改后可重新解析全文）</label>
+        <textarea id="info-criteria" rows="2"></textarea>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:14px;">
+        <button id="btn-info-reparse" class="primary-btn" style="padding:7px 14px;font-size:13px;">按此要求重新解析全文</button>
+      </div>
+      <div class="form-group" style="margin-bottom:0;">
+        <label>解析运行日志</label>
+        <pre id="info-logs" class="parse-logs" style="max-height:220px;margin-top:4px;"></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- Vocab Modal -->
+  <div id="modal-vocab" class="modal hidden">
+    <div class="modal-card" style="max-width:640px;">
+      <div class="modal-header">
+        <h3>生词本</h3>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <a href="/api/vocab/export" class="pill-btn" download>导出 CSV / Anki</a>
+          <button class="icon-btn modal-close" data-close="modal-vocab">&times;</button>
+        </div>
+      </div>
+      <div id="vocab-list" class="vocab-list"></div>
+    </div>
+  </div>
+
+  <!-- Import Article Modal -->
+  <div id="modal-import" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>导入新文章</h3>
+        <button class="icon-btn modal-close" data-close="modal-import">&times;</button>
+      </div>
+      <div class="form-group">
+        <label>语言 <span id="lang-detect-hint" class="muted" style="font-weight:400;"></span></label>
+        <div class="seg-group">
+          <button type="button" class="seg-btn active" data-lang="auto">自动识别</button>
+          <button type="button" class="seg-btn" data-lang="ja">日语</button>
+          <button type="button" class="seg-btn" data-lang="en">英语</button>
+          <button type="button" class="seg-btn" data-lang="ko">韩语</button>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>标题（留空则解析第 1 段时由 AI 自动生成）</label>
+        <input id="inp-title" type="text" placeholder="留空自动生成..." />
+      </div>
+      <div class="form-group">
+        <label>标注要求（留空使用对应语言的默认设置）</label>
+        <textarea id="inp-criteria" rows="2" placeholder="自定义本次 AI 标注门槛..."></textarea>
+      </div>
+      <div class="form-group">
+        <label>正文内容</label>
+        <textarea id="inp-text" rows="8" placeholder="在此粘贴日语 / 英语 / 韩语文章..."></textarea>
+      </div>
+      <div class="modal-footer">
+        <button class="pill-btn modal-close" data-close="modal-import">取消</button>
+        <button id="btn-submit-article" class="primary-btn">保存文章</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="modal-settings" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>AI 与阅读设置</h3>
+        <button class="icon-btn modal-close" data-close="modal-settings">&times;</button>
+      </div>
+      <div class="form-group">
+        <label>API Base URL（OpenAI 兼容格式）</label>
+        <input id="set-api-base" type="text" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1" />
+      </div>
+      <div class="form-group">
+        <label>API Key</label>
+        <input id="set-api-key" type="password" placeholder="sk-..." />
+      </div>
+      <div class="form-group">
+        <label>模型名称</label>
+        <input id="set-model" type="text" list="model-presets" placeholder="qwen3.7-flash" />
+        <datalist id="model-presets">
+          <option value="qwen3.7-flash"></option>
+          <option value="qwen3.8-flash"></option>
+          <option value="deepseek-chat"></option>
+          <option value="gpt-4o-mini"></option>
+        </datalist>
+      </div>
+      <div class="form-group">
+        <label>日语默认标注要求</label>
+        <textarea id="set-ja-criteria" rows="2"></textarea>
+      </div>
+      <div class="form-group">
+        <label>英语默认标注要求</label>
+        <textarea id="set-en-criteria" rows="2"></textarea>
+      </div>
+      <div class="form-group">
+        <label>韩语默认标注要求</label>
+        <textarea id="set-ko-criteria" rows="2"></textarea>
+      </div>
+      <div class="form-group">
+        <label>修改访问口令（留空则保持不变）</label>
+        <input id="set-new-code" type="password" placeholder="至少 4 位新口令" autocomplete="new-password" />
+      </div>
+      <details class="prompt-details">
+        <summary>高级：自定义 AI 提示词模板（保留 {{FORMAT}} 占位符）</summary>
+        <p class="muted" style="margin:6px 0 10px;font-size:12px;">可自由微调提示词逻辑；<code>{{FORMAT}}</code> 会在请求时自动替换为锁定的 JSON 格式规范。</p>
+        <div class="form-group">
+          <div class="label-row"><label>日语解析提示词</label><button type="button" class="small-btn btn-reset-prompt" data-key="ja">恢复默认</button></div>
+          <textarea id="set-prompt-ja" rows="5" class="mono-area"></textarea>
+        </div>
+        <div class="form-group">
+          <div class="label-row"><label>英语解析提示词</label><button type="button" class="small-btn btn-reset-prompt" data-key="en">恢复默认</button></div>
+          <textarea id="set-prompt-en" rows="5" class="mono-area"></textarea>
+        </div>
+        <div class="form-group">
+          <div class="label-row"><label>韩语解析提示词</label><button type="button" class="small-btn btn-reset-prompt" data-key="ko">恢复默认</button></div>
+          <textarea id="set-prompt-ko" rows="5" class="mono-area"></textarea>
+        </div>
+        <div class="form-group">
+          <div class="label-row"><label>单点/划词查词提示词</label><button type="button" class="small-btn btn-reset-prompt" data-key="lookup">恢复默认</button></div>
+          <textarea id="set-prompt-lookup" rows="4" class="mono-area"></textarea>
+        </div>
+        <div class="form-group">
+          <div class="label-row"><label>整句语法解析提示词</label><button type="button" class="small-btn btn-reset-prompt" data-key="grammar">恢复默认</button></div>
+          <textarea id="set-prompt-grammar" rows="4" class="mono-area"></textarea>
+        </div>
+      </details>
+      <div class="modal-footer" style="justify-content:space-between;">
+        <button id="btn-logout" class="small-btn" style="color:var(--danger);">退出登录</button>
+        <div style="display:flex;gap:10px;">
+          <button class="pill-btn modal-close" data-close="modal-settings">取消</button>
+          <button id="btn-save-settings" class="primary-btn">保存设置</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
