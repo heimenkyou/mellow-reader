@@ -191,8 +191,18 @@
         <h3>导入新文章</h3>
         <button class="icon-btn modal-close" data-close="modal-import">&times;</button>
       </div>
-      <div class="form-group">
-        <label>语言 <span id="lang-detect-hint" class="muted" style="font-weight:400;"></span></label>
+      <div class="form-group" style="margin-bottom:8px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <label style="margin:0;">正文内容</label>
+          <button type="button" id="btn-paste-clip" class="small-btn">📋 从剪贴板粘贴</button>
+        </div>
+        <textarea id="inp-text" rows="9" placeholder="在此粘贴日语 / 英语 / 韩语文章..."></textarea>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+        <span id="lang-detect-hint" class="muted" style="font-size:12px;">支持日语、英语、韩语自动识别</span>
+        <button type="button" id="btn-toggle-lang" class="small-btn">切换语种 ▾</button>
+      </div>
+      <div id="import-lang-wrap" class="form-group hidden" style="margin-bottom:12px;">
         <div class="seg-group">
           <button type="button" class="seg-btn active" data-lang="auto">自动识别</button>
           <button type="button" class="seg-btn" data-lang="ja">日语</button>
@@ -200,21 +210,23 @@
           <button type="button" class="seg-btn" data-lang="ko">韩语</button>
         </div>
       </div>
-      <div class="form-group">
-        <label>标题（留空则解析第 1 段时由 AI 自动生成）</label>
-        <input id="inp-title" type="text" placeholder="留空自动生成..." />
-      </div>
-      <div class="form-group">
-        <label>标注要求（留空使用对应语言的默认设置）</label>
-        <textarea id="inp-criteria" rows="2" placeholder="自定义本次 AI 标注门槛..."></textarea>
-      </div>
-      <div class="form-group">
-        <label>正文内容</label>
-        <textarea id="inp-text" rows="8" placeholder="在此粘贴日语 / 英语 / 韩语文章..."></textarea>
-      </div>
-      <div class="modal-footer">
+      <details id="import-advanced" style="margin-bottom:14px;">
+        <summary style="cursor:pointer;font-size:13px;color:var(--ink-muted);user-select:none;">标题与标注要求（可选，默认自动生成）</summary>
+        <div style="margin-top:10px;">
+          <div class="form-group">
+            <label>标题（留空则解析第 1 段时由 AI 自动生成）</label>
+            <input id="inp-title" type="text" placeholder="留空自动生成..." />
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label>标注要求（留空使用对应语言的默认设置）</label>
+            <textarea id="inp-criteria" rows="2" placeholder="自定义本次 AI 标注门槛..."></textarea>
+          </div>
+        </div>
+      </details>
+      <div class="modal-footer" style="margin-top:0;">
         <button class="pill-btn modal-close" data-close="modal-import">取消</button>
-        <button id="btn-submit-article" class="primary-btn">保存文章</button>
+        <button id="btn-submit-draft" class="pill-btn">仅保存草稿</button>
+        <button id="btn-submit-article" class="primary-btn">开始解析并阅读</button>
       </div>
     </div>
   </div>

@@ -752,26 +752,9 @@
     });
 
     container.querySelectorAll(".btn-reparse-para").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const pIdx = Number(btn.dataset.p);
-        if (!state.hasApiKey) {
-          showToast("请先在设置中填写 AI API Key", "warn");
-          openSettingsModal();
-          return;
-        }
-        await withBtnLoading(btn, "提交中…", async () => {
-          try {
-            await api(`/api/articles/${state.article.id}/reparse_para`, {
-              method: "POST",
-              body: JSON.stringify({ para_idx: pIdx }),
-            });
-            showToast(`已提交第 ${pIdx + 1} 段重新解析`, "success");
-            openArticle(state.article.id);
-          } catch (err) {
-            showToast(err.message, "error");
-          }
-        });
-      });
+      btn.addEventListener("click", () =>
+        reparseParagraph(state.article.id, Number(btn.dataset.p), btn)
+      );
     });
 
     let pressTimer = null;
@@ -931,6 +914,62 @@
     return subs;
   }
 
+  async function reparseParagraph(articleId, paraIdx, btn = null) {
+    if (!state.hasApiKey) {
+      showToast("请先在设置中填写 AI API Key", "warn");
+      openSettingsModal();
+      return;
+    }
+    const run = async () => {
+      try {
+        await api(`/api/articles/${articleId}/reparse_para`, {
+          method: "POST",
+          body: JSON.stringify({ para_idx: paraIdx }),
+        });
+        showToast(`已提交第 ${paraIdx + 1} 段重新解析`, "success");
+        openArticle(articleId);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    };
+    if (btn) return withBtnLoading(btn, "提交中…", run);
+    return run();
+  }
+
+  async function saveTokenToVocab(tok, sentenceOrig, article) {
+    return api("/api/vocab", {
+      method: "POST",
+      body: JSON.stringify({
+        lang: article.lang,
+        word: tok.t,
+        base_form: tok.b || "",
+        reading: tok.r || "",
+        pitch: tok.p || "",
+        pos: tok.pos || "",
+        meaning: tok.m || "",
+        origin: tok.o || "",
+        context_sentence: sentenceOrig,
+        article_id: article.id,
+      }),
+    });
+  }
+
+  async function lookupTokenAtLoc(article, loc, sentenceOrig, selMeta) {
+    const res = await api("/api/lookup", {
+      method: "POST",
+      body: JSON.stringify({
+        article_id: article.id,
+        para_idx: loc.p,
+        sent_idx: loc.s,
+        token_idx: loc.t,
+      }),
+    });
+    article.paragraphs[loc.p].sentences[loc.s].tk[loc.t] = res.token;
+    fetchAndRenderArticle(article.id, true);
+    renderTokenCard(res.token, sentenceOrig, loc, selMeta);
+    return res.token;
+  }
+
   function renderTokenCard(tok, sentenceOrig, loc, selMeta = null) {
     const a = state.article;
     const known = isKnownToken(tok);
@@ -1007,64 +1046,38 @@
 
     const lookupBtn = $("sheet-ai-lookup");
     if (lookupBtn && loc) {
-      lookupBtn.addEventListener("click", async () => {
-        lookupBtn.disabled = true;
-        lookupBtn.textContent = "查询中...";
-        try {
-          const res = await api("/api/lookup", {
-            method: "POST",
-            body: JSON.stringify({
-              article_id: a.id,
-              para_idx: loc.p,
-              sent_idx: loc.s,
-              token_idx: loc.t,
-            }),
-          });
-          a.paragraphs[loc.p].sentences[loc.s].tk[loc.t] = res.token;
-          fetchAndRenderArticle(a.id, true);
-          renderTokenCard(res.token, sentenceOrig, loc, selMeta);
-        } catch (err) {
-          showToast(err.message, "error");
-          lookupBtn.disabled = false;
-          lookupBtn.textContent = "AI 临查此词";
-        }
-      });
+      lookupBtn.addEventListener("click", () =>
+        withBtnLoading(lookupBtn, "查询中...", async () => {
+          try {
+            await lookupTokenAtLoc(a, loc, sentenceOrig, selMeta);
+          } catch (err) {
+            showToast(err.message, "error");
+          }
+        })
+      );
     }
 
     const retryBtn = $("sheet-retry-lookup");
     if (retryBtn) {
-      retryBtn.addEventListener("click", async () => {
-        retryBtn.disabled = true;
-        retryBtn.textContent = "重查中...";
-        try {
-          if (loc) {
-            const res = await api("/api/lookup", {
-              method: "POST",
-              body: JSON.stringify({
-                article_id: a.id,
-                para_idx: loc.p,
-                sent_idx: loc.s,
-                token_idx: loc.t,
-              }),
-            });
-            a.paragraphs[loc.p].sentences[loc.s].tk[loc.t] = res.token;
-            fetchAndRenderArticle(a.id, true);
-            renderTokenCard(res.token, sentenceOrig, loc, selMeta);
-          } else if (selMeta?.payload) {
-            const res = await api("/api/lookup_selection", {
-              method: "POST",
-              body: JSON.stringify(selMeta.payload),
-            });
-            fetchAndRenderArticle(a.id, true);
-            renderTokenCard(res.token, res.sentence, loc, selMeta);
+      retryBtn.addEventListener("click", () =>
+        withBtnLoading(retryBtn, "重查中...", async () => {
+          try {
+            if (loc) {
+              await lookupTokenAtLoc(a, loc, sentenceOrig, selMeta);
+            } else if (selMeta?.payload) {
+              const res = await api("/api/lookup_selection", {
+                method: "POST",
+                body: JSON.stringify(selMeta.payload),
+              });
+              fetchAndRenderArticle(a.id, true);
+              renderTokenCard(res.token, res.sentence, loc, selMeta);
+            }
+            showToast("已重新查询", "success");
+          } catch (err) {
+            showToast(err.message, "error");
           }
-          showToast("已重新查询", "success");
-        } catch (err) {
-          showToast(err.message, "error");
-          retryBtn.disabled = false;
-          retryBtn.textContent = "↻ 重新查询";
-        }
-      });
+        })
+      );
     }
 
     // Bind sub-lookup actions
@@ -1078,21 +1091,7 @@
       btn.addEventListener("click", async () => {
         const sub = relatedLookups[Number(btn.dataset.subIdx)];
         if (!sub) return;
-        await api("/api/vocab", {
-          method: "POST",
-          body: JSON.stringify({
-            lang: a.lang,
-            word: sub.t,
-            base_form: sub.b || "",
-            reading: sub.r || "",
-            pitch: sub.p || "",
-            pos: sub.pos || "",
-            meaning: sub.m || "",
-            origin: sub.o || "",
-            context_sentence: sentenceOrig,
-            article_id: a.id,
-          }),
-        });
+        await saveTokenToVocab(sub, sentenceOrig, a);
         btn.textContent = "已加入 ✓";
         btn.disabled = true;
       });
@@ -1128,21 +1127,7 @@
     const vocabBtn = $("sheet-add-vocab");
     if (vocabBtn) {
       vocabBtn.addEventListener("click", async () => {
-        await api("/api/vocab", {
-          method: "POST",
-          body: JSON.stringify({
-            lang: a.lang,
-            word: tok.t,
-            base_form: tok.b || "",
-            reading: tok.r || "",
-            pitch: tok.p || "",
-            pos: tok.pos || "",
-            meaning: tok.m || "",
-            origin: tok.o || "",
-            context_sentence: sentenceOrig,
-            article_id: a.id,
-          }),
-        });
+        await saveTokenToVocab(tok, sentenceOrig, a);
         vocabBtn.textContent = "已加入生词本 ✓";
         vocabBtn.disabled = true;
       });
@@ -1209,18 +1194,9 @@
       <div id="grammar-box" class="muted">AI 语法分析中...</div>
     `);
     $("sheet-sent-speak").addEventListener("click", () => speak(sent.orig, a.lang));
-    $("sheet-reparse-para").addEventListener("click", async () => {
-      if (!state.hasApiKey) {
-        showToast("请先在设置中填写 AI API Key", "warn");
-        return openSettingsModal();
-      }
+    $("sheet-reparse-para").addEventListener("click", () => {
       closeSheet();
-      await api(`/api/articles/${a.id}/reparse_para`, {
-        method: "POST",
-        body: JSON.stringify({ para_idx: p }),
-      });
-      showToast(`已提交第 ${p + 1} 段重新解析`, "success");
-      openArticle(a.id);
+      reparseParagraph(a.id, p);
     });
 
     const loadGrammar = async (force = false) => {
@@ -1514,26 +1490,51 @@
     openSettingsModal();
   });
 
+  function updateImportHint() {
+    const val = $("inp-text").value.trim();
+    if (!val) {
+      $("lang-detect-hint").textContent = "支持日语、英语、韩语自动识别";
+      return;
+    }
+    const lang = state.importLang === "auto" ? detectLangClient(val) : state.importLang;
+    const prefix = state.importLang === "auto" ? "已识别" : "已指定";
+    $("lang-detect-hint").textContent = `${prefix}：${langLabel(lang)} · 约 ${val.length} 字`;
+  }
+
   $("btn-new-article").addEventListener("click", () => {
     $("inp-title").value = "";
     $("inp-criteria").value = "";
     $("inp-text").value = "";
-    $("lang-detect-hint").textContent = "";
+    $("import-advanced").open = false;
+    $("import-lang-wrap").classList.add("hidden");
     state.importLang = "auto";
     document.querySelectorAll(".seg-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.lang === "auto");
     });
+    updateImportHint();
     $("modal-import").classList.remove("hidden");
+    setTimeout(() => $("inp-text").focus(), 40);
   });
 
-  $("inp-text").addEventListener("input", () => {
-    const val = $("inp-text").value.trim();
-    if (!val) {
-      $("lang-detect-hint").textContent = "";
-      return;
+  $("inp-text").addEventListener("input", updateImportHint);
+
+  $("btn-toggle-lang").addEventListener("click", () => {
+    $("import-lang-wrap").classList.toggle("hidden");
+  });
+
+  $("btn-paste-clip").addEventListener("click", async () => {
+    try {
+      const clip = await navigator.clipboard.readText();
+      if (!clip || !clip.trim()) {
+        return showToast("剪贴板中没有文本", "warn");
+      }
+      $("inp-text").value = clip.trim();
+      updateImportHint();
+      showToast("已从剪贴板粘贴", "success");
+    } catch (_) {
+      showToast("浏览器未授权读取剪贴板，请长按输入框手动粘贴", "warn");
+      $("inp-text").focus();
     }
-    const detected = detectLangClient(val);
-    $("lang-detect-hint").textContent = `（自动识别：${langLabel(detected)}）`;
   });
 
   document.querySelectorAll(".seg-btn").forEach((btn) => {
@@ -1541,14 +1542,18 @@
       document.querySelectorAll(".seg-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       state.importLang = btn.dataset.lang;
+      updateImportHint();
     });
   });
 
-  $("btn-submit-article").addEventListener("click", async () => {
+  async function submitImport(btn, autoParse) {
     const text = $("inp-text").value.trim();
     if (!text) return showToast("请粘贴文章正文", "warn");
-    const btn = $("btn-submit-article");
-    await withBtnLoading(btn, "保存中…", async () => {
+    if (autoParse && !state.hasApiKey) {
+      showToast("请先在设置中填写 AI API Key，或选择「仅保存草稿」", "warn");
+      return openSettingsModal();
+    }
+    await withBtnLoading(btn, autoParse ? "提交中…" : "保存中…", async () => {
       try {
         const res = await api("/api/articles", {
           method: "POST",
@@ -1559,15 +1564,21 @@
             text,
           }),
         });
+        if (autoParse) {
+          await api(`/api/articles/${res.id}/parse`, { method: "POST", body: JSON.stringify({}) });
+        }
         $("modal-import").classList.add("hidden");
-        showToast("文章已保存", "success");
+        showToast(autoParse ? "已保存并开始 AI 解析" : "已保存为草稿", "success");
         openArticle(res.id);
         if (window.innerWidth <= 860) toggleSidebar(false);
       } catch (err) {
         showToast(err.message, "error");
       }
     });
-  });
+  }
+
+  $("btn-submit-article").addEventListener("click", () => submitImport($("btn-submit-article"), true));
+  $("btn-submit-draft").addEventListener("click", () => submitImport($("btn-submit-draft"), false));
 
   $("btn-save-settings").addEventListener("click", async () => {
     await withBtnLoading($("btn-save-settings"), "保存中…", async () => {
