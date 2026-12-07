@@ -1553,25 +1553,45 @@
     }
   });
 
-  async function openOfflineAiModal() {
+  async function loadOfflineChunks(chunkSize = 0) {
     if (!state.article) return;
-    $("modal-info").classList.add("hidden");
-    $("offline-json-input").value = "";
     $("offline-prompt-preview").value = "正在生成提示词...";
-    $("modal-offline-ai").classList.remove("hidden");
     try {
-      const res = await api(`/api/articles/${state.article.id}/export_prompt`);
+      const res = await api(`/api/articles/${state.article.id}/export_prompt?chunk_size=${chunkSize}`);
       state.offlineChunks = res.chunks || [];
       const sel = $("offline-chunk-select");
       sel.innerHTML = state.offlineChunks
         .map((c, idx) => `<option value="${idx}">${escapeHtml(c.label)}</option>`)
         .join("");
       sel.value = "0";
+      sel.classList.toggle("hidden", state.offlineChunks.length <= 1);
       $("offline-prompt-preview").value = state.offlineChunks[0]?.prompt || "";
     } catch (err) {
       showToast(err.message, "error");
     }
   }
+
+  async function openOfflineAiModal() {
+    if (!state.article) return;
+    $("modal-info").classList.add("hidden");
+    $("offline-json-input").value = "";
+    state.offlineChunkSize = 0;
+    document.querySelectorAll(".offline-size-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.size === "0");
+    });
+    $("modal-offline-ai").classList.remove("hidden");
+    await loadOfflineChunks(0);
+  }
+
+  document.querySelectorAll(".offline-size-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".offline-size-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.offlineChunkSize = Number(btn.dataset.size || 0);
+      $("offline-json-input").value = "";
+      loadOfflineChunks(state.offlineChunkSize);
+    });
+  });
 
   $("offline-chunk-select").addEventListener("change", () => {
     const idx = Number($("offline-chunk-select").value || 0);

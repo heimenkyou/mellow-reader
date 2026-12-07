@@ -329,14 +329,20 @@ def create_app(plugin: ReaderPlugin) -> Flask:
             for para in article.get("paragraphs", [])
             for s in para.get("sentences", [])
         ]
-        chunk_size = 15
+        try:
+            req_size = int(request.args.get("chunk_size", 0))
+        except ValueError:
+            req_size = 0
+        chunk_size = len(flat_sents) if req_size <= 0 else req_size
+        if chunk_size <= 0:
+            chunk_size = 1
         chunks = []
         for start in range(0, len(flat_sents), chunk_size):
             end = min(len(flat_sents), start + chunk_size)
             batch = flat_sents[start:end]
             label = (
-                f"全文（共 {len(flat_sents)} 句）"
-                if len(flat_sents) <= chunk_size
+                f"整篇全文（共 {len(flat_sents)} 句）"
+                if chunk_size >= len(flat_sents)
                 else f"第 {start + 1}-{end} 句"
             )
             prompt = build_offline_prompt(

@@ -196,8 +196,13 @@
       </div>
       <p class="muted" style="margin:0 0 12px;font-size:13px;">复制完整提示词扔给 ChatGPT / DeepSeek / 通义千问 / Claude 网页版，再把返回的 JSON 粘回下方即可。</p>
       <div class="form-group">
-        <label>选择批次（长文章自动按每 15 句分段，防止网页版截断）</label>
-        <select id="offline-chunk-select" style="width:100%;"></select>
+        <label>拆分模式（默认整篇一次发送；仅长文易截断时再分批）</label>
+        <div class="seg-group" id="offline-size-group" style="margin-bottom:8px;">
+          <button type="button" class="seg-btn offline-size-btn active" data-size="0">整篇一次</button>
+          <button type="button" class="seg-btn offline-size-btn" data-size="15">每 15 句</button>
+          <button type="button" class="seg-btn offline-size-btn" data-size="30">每 30 句</button>
+        </div>
+        <select id="offline-chunk-select" class="hidden" style="width:100%;"></select>
       </div>
       <div class="form-group">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">

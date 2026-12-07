@@ -784,7 +784,7 @@ rt {
   .pill-btn { padding: 4px 8px; font-size: 11px; }
   .icon-btn { padding: 5px; }
   .reader-container { padding: 12px 14px 90px; }
-  .form-group input, .form-group textarea { font-size: 16px; }
+  .form-group input, .form-group textarea, .form-group select { font-size: 16px; }
 }
 
 .sheet-handle {
@@ -891,7 +891,7 @@ rt {
   margin-bottom: 5px;
   color: var(--ink-muted);
 }
-.form-group input, .form-group textarea {
+.form-group input, .form-group textarea, .form-group select {
   width: 100%;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -900,7 +900,7 @@ rt {
   font-family: inherit;
   background: #fafaf6;
 }
-.form-group input:focus, .form-group textarea:focus {
+.form-group input:focus, .form-group textarea:focus, .form-group select:focus {
   outline: none;
   border-color: var(--accent);
   background: #fff;
