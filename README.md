@@ -27,7 +27,12 @@ Mellow 将「AI 语境分析」与「阅读排版」分离：**导入文章后�
   - **注音/译文/生词本**：日语/韩语注音三态切换（全开 / 仅生词 / 关闭，自动剥离送假名），支持加入生词本、导出 CSV/Anki、标记「我已认识」全局消隐。
 - **访问控制与成本透明**
   - 支持**账号密码登录**（`PBKDF2-SHA256` 哈希 + 30 天签名 `HttpOnly` Cookie）与**一键游客登录**，方便分享已导入文章给他人浏览。
+  - 未登录首页提供产品交互预览卡片与核心功能展示，搭配点阵底纹与 [SVG 图标](static/icon.svg)。
   - 默认对接阿里百炼 OpenAI 兼容接口（`qwen3.7-flash`），实时统计单篇与全局 Token 及费用；支持在设置页自定义 5 套 AI 提示词模板，通过 `{{FORMAT}}` 占位符锁定 JSON 输出格式。
+- **移动端适配与客户端**
+  - **移动端响应式**：顶栏自动双行折行保证按钮可达；PDF 对照模式在手机端切换为可「收起 / 展开」的上下分栏。
+  - **Android 客户端（`android/`）**：零第三方依赖原生 Java `WebView` 套壳（包名 `cn.luowb.mellow`），支持文件选择导入、导出下载与持久化 Cookie；开屏直达阅读页，长按桌面应用图标可通过快捷方式进入「服务器设置」。
+  - **iOS PWA 引导**：在 iOS Safari 下自动提示「添加到主屏幕」，获得接近原生 App 的全屏阅读体验。
 
 ## 快速开始
 
@@ -36,7 +41,7 @@ Mellow 将「AI 语境分析」与「阅读排版」分离：**导入文章后�
 声明于 [`pyproject.toml`](pyproject.toml)：
 
 - Python `>=3.11`
-- `Flask>=3.1,<4`
+- `Flask>=3.1,<4`、`waitress>=3.0`（独立运行生产 WSGI 服务）
 - `sudachipy>=0.6`、`sudachidict-core`（日语本地分词与假名注音）
 - `edge-tts>=7.0`（Edge 神经网络语音合成）
 - `eng-to-ipa>=0.0.2`（英语本地 CMU 词典音标）
@@ -86,6 +91,19 @@ uv run villula run
 | `READER_MODEL` | `qwen3.7-flash` | 默认模型名称 |
 | `READER_ACCESS_CODE` | `""` | 预设管理员密码 |
 
+## 移动端与 Android APK 构建
+
+[`android/`](android/) 是一个零第三方依赖的原生 Java `WebView` 工程（`applicationId` 为 `cn.luowb.mellow`，`minSdk 24` / `compileSdk 34`），默认直接加载已部署服务，不弹出繁琐的服务器配置向导；高阶用户如需切换私有部署地址，可长按桌面应用图标选择 **「服务器设置」**。
+
+如需本地编译 Release APK（需 JDK 17、Android SDK 34 与 Gradle 8.7，或直接用 Android Studio 打开 `android/` 目录）：
+
+```bash
+cd android
+gradle assembleRelease
+```
+
+编译产物位于 `android/app/build/outputs/apk/release/app-release.apk`。
+
 ## 目录结构
 
 ```text
@@ -93,14 +111,17 @@ uv run villula run
 ├── run.py               # 独立运行入口（无需 Villula 即可启动）
 ├── plugin.toml          # Villula 插件清单 (id = "reader", factory = "plugin:create_plugin")
 ├── pyproject.toml       # 项目与依赖声明
+├── LICENSE              # AGPL-3.0 开源协议
 ├── plugin.py            # 生命周期管理、12 并发跨段批处理队列、7 天轮转日志
 ├── app.py               # Flask WSGI 路由、REST API、流式 /api/tts 与 PDF 页面渲染
 ├── book_import.py       # PDF / EPUB 文本提取、目录拆章、页面 JPEG 渲染与句级定位
 ├── db.py                # SQLite 持久化（文章、书籍分组、词库、熟词、设置、Token 统计）
 ├── llm.py               # 多语言切分、SudachiPy/IPA 集成、离线 Prompt 导出与费用计算
+├── android/             # 零依赖原生 Android WebView 套壳工程 (cn.luowb.mellow)
 └── static/
-    ├── index.html       # 单页应用入口
-    ├── style.css        # 纸张风格排版、PDF 分栏与移动端响应式样式
+    ├── index.html       # 单页应用入口与登录展示页
+    ├── style.css        # 纸张风格排版、点阵背景、PDF 分栏与移动端响应式样式
+    ├── icon.svg         # 品牌矢量图标（favicon / PWA）
     ├── manifest.webmanifest
     └── js/              # 零构建原生 ES Modules
         ├── main.js      # 认证鉴权与全局初始化
