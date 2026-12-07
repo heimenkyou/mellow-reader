@@ -13,13 +13,18 @@
   <!-- Auth Gate -->
   <div id="view-auth" class="container hidden">
     <div class="auth-card">
-      <h2 id="auth-title">验证访问口令</h2>
-      <p id="auth-desc" class="muted">请输入访问口令以保护你的个人文章与 API Key</p>
+      <h2 id="auth-title">登录 Yomu 阅读器</h2>
+      <p id="auth-desc" class="muted">使用账号登录，或以游客身份直接浏览已有文章</p>
       <div class="form-group" style="margin-top:16px;">
-        <input id="inp-auth-code" type="password" placeholder="输入至少 4 位口令" autocomplete="current-password" />
+        <input id="inp-auth-user" type="text" placeholder="账号（默认 admin，可留空）" autocomplete="username" />
+      </div>
+      <div class="form-group">
+        <input id="inp-auth-code" type="password" placeholder="密码（至少 4 位）" autocomplete="current-password" />
       </div>
       <div id="auth-err" class="auth-err hidden"></div>
-      <button id="btn-auth-submit" class="primary-btn" style="width:100%;">进入阅读器</button>
+      <button id="btn-auth-submit" class="primary-btn" style="width:100%;">账号登录</button>
+      <div style="text-align:center;margin:12px 0;font-size:12px;color:var(--ink-muted);">或</div>
+      <button id="btn-guest-login" class="pill-btn" style="width:100%;padding:10px 16px;">👤 游客登录（直接浏览与阅读）</button>
     </div>
   </div>
 

@@ -182,11 +182,26 @@ class Database:
             ).fetchone()
         return bool(row and row["value"])
 
-    def set_access_code(self, code: str) -> None:
+    def set_access_code(self, code: str, username: str = "admin") -> None:
         with self._lock, self._connect() as conn:
             self._set_access_code_conn(conn, code)
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('admin_username', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                ((username or "admin").strip() or "admin",),
+            )
 
-    def verify_access_code(self, code: str) -> bool:
+    def get_admin_username(self) -> str:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT value FROM settings WHERE key = 'admin_username'"
+            ).fetchone()
+        return row["value"] if row and row["value"] else "admin"
+
+    def verify_access_code(self, code: str, username: str | None = None) -> bool:
+        if username is not None and username.strip():
+            if username.strip() != self.get_admin_username():
+                return False
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT value FROM settings WHERE key = 'access_code_hash'"

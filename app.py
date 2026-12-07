@@ -33,20 +33,22 @@ def create_app(plugin: ReaderPlugin) -> Flask:
     cookie_max_age = 30 * 24 * 3600
 
     def _is_authenticated() -> bool:
-        if not db.has_access_code():
-            return False
         token = request.cookies.get(cookie_name)
         if not token:
             return False
         try:
             data = serializer.loads(token, max_age=cookie_max_age)
-            return data.get("ok") is True
+            if data.get("ok") is not True:
+                return False
+            if data.get("role") == "guest":
+                return True
+            return db.has_access_code()
         except (BadSignature, SignatureExpired):
             return False
 
-    def _make_auth_response(payload: dict) -> Response:
+    def _make_auth_response(payload: dict, role: str = "admin") -> Response:
         resp = make_response(jsonify(payload))
-        token = serializer.dumps({"ok": True})
+        token = serializer.dumps({"ok": True, "role": role})
         is_https = request.scheme == "https" or request.headers.get("X-Forwarded-Proto") == "https"
         resp.set_cookie(
             cookie_name,
@@ -90,7 +92,7 @@ def create_app(plugin: ReaderPlugin) -> Flask:
     @app.get("/api/auth/status")
     def auth_status():
         initialized = db.has_access_code()
-        authed = _is_authenticated() if initialized else False
+        authed = _is_authenticated()
         has_api_key = bool(db.get_settings().get("api_key")) if authed else False
         return jsonify(
             {
@@ -103,34 +105,50 @@ def create_app(plugin: ReaderPlugin) -> Flask:
     @app.post("/api/auth/setup")
     def auth_setup():
         if db.has_access_code():
-            return jsonify({"error": "访问口令已设置，请直接登录"}), 409
+            return jsonify({"error": "账号已初始化，请直接登录"}), 409
         data = request.get_json(silent=True) or {}
+        username = (data.get("username") or "admin").strip() or "admin"
         code = (data.get("code") or "").strip()
         if len(code) < 4:
-            return jsonify({"error": "访问口令至少需要 4 位"}), 400
-        db.set_access_code(code)
+            return jsonify({"error": "密码至少需要 4 位"}), 400
+        db.set_access_code(code, username=username)
         return _make_auth_response(
             {
                 "initialized": True,
                 "authenticated": True,
                 "has_api_key": bool(db.get_settings().get("api_key")),
-            }
+            },
+            role="admin",
         )
 
     @app.post("/api/auth/login")
     def auth_login():
         if not db.has_access_code():
-            return jsonify({"error": "尚未设置访问口令，请先初始化"}), 400
+            return jsonify({"error": "尚未创建账号，请先初始化"}), 400
         data = request.get_json(silent=True) or {}
+        username = (data.get("username") or "").strip()
         code = (data.get("code") or "").strip()
-        if not db.verify_access_code(code):
-            return jsonify({"error": "访问口令错误"}), 403
+        if not db.verify_access_code(code, username=username or None):
+            return jsonify({"error": "账号或密码错误"}), 403
         return _make_auth_response(
             {
                 "initialized": True,
                 "authenticated": True,
                 "has_api_key": bool(db.get_settings().get("api_key")),
-            }
+            },
+            role="admin",
+        )
+
+    @app.post("/api/auth/guest")
+    def auth_guest():
+        return _make_auth_response(
+            {
+                "initialized": db.has_access_code(),
+                "authenticated": True,
+                "role": "guest",
+                "has_api_key": bool(db.get_settings().get("api_key")),
+            },
+            role="guest",
         )
 
     @app.post("/api/auth/logout")
