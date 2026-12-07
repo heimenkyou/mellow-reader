@@ -1,11 +1,44 @@
 # Mellow Reader
 
+![访问量](https://count.getloli.com/get/@heimenkyou-mellow-reader?theme=moebooru)
+
 AI 预处理沉浸式外语阅读器，支持**日语、英语、韩语**，提供 PC 与移动端（PWA）一致的温润纸张阅读体验。既可独立运行，也可作为插件挂载到 [Villula](https://github.com/heimenkyou/villula) 中使用。
 
 ## 为什么做这个工具
 
 传统划词词典不看上下文且查词有延迟；直接让对话 AI 标注生词又会把括号解释塞满正文、打断阅读。  
 Mellow 将「AI 语境分析」与「阅读排版」分离：**导入文章后由后台并发预处理，正文保持原汁原味的干净排版**，点击任意生词即可 0ms 弹出 AI 预先生成的释义、读音、声调核与原型。
+
+## 界面预览
+
+<p align="center">
+  <img src="docs/screenshots/pdf-sync.jpg" width="840" alt="PDF 原书与 AI 解析正文左右对照、句级定位" />
+</p>
+<p align="center">
+  <sub><b>PDF 原文对照</b>：左侧原书句级高亮定位，右侧英文短语标注与中文译文联动</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/reading-ja.jpg" width="580" alt="日语文章：假名注音与上下文查词卡片" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/reading-mobile.png" width="168" alt="移动端：两行顶栏与底部查词浮层" />
+</p>
+<p align="center">
+  <sub><b>日语注音与 0ms 查词</b>（假名、声调核与原型） &nbsp;·&nbsp; <b>移动端适配</b>（手机网页与 Android APK 一致体验）</sub>
+</p>
+
+<details>
+<summary>展开查看：英语划词查短语 & 首页产品展示</summary>
+<br />
+<p align="center">
+  <img src="docs/screenshots/reading-en.jpg" width="415" alt="英语文章：短语划词与固定搭配标注" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/landing.jpg" width="415" alt="首页产品展示与登录" />
+</p>
+<p align="center">
+  <sub><b>英语阅读</b>（无损划选短语查词） &nbsp;·&nbsp; <b>首页展示</b>（交互预览卡与极简登录）</sub>
+</p>
+</details>
 
 ## 核心特性
 
@@ -95,14 +128,14 @@ uv run villula run
 
 [`android/`](android/) 是一个零第三方依赖的原生 Java `WebView` 工程（`applicationId` 为 `cn.luowb.mellow`，`minSdk 24` / `compileSdk 34`），默认直接加载已部署服务，不弹出繁琐的服务器配置向导；高阶用户如需切换私有部署地址，可长按桌面应用图标选择 **「服务器设置」**。
 
-如需本地编译 Release APK（需 JDK 17、Android SDK 34 与 Gradle 8.7，或直接用 Android Studio 打开 `android/` 目录）：
+如需本地编译 Release APK（仅需 JDK 17 与 Android SDK 34，Gradle 版本由 Wrapper 固定为 8.7；也可直接用 Android Studio 打开 `android/` 目录）：
 
 ```bash
 cd android
-gradle assembleRelease
+./gradlew assembleRelease
 ```
 
-编译产物位于 `android/app/build/outputs/apk/release/app-release.apk`。
+编译产物位于 `android/app/build/outputs/apk/release/app-release.apk`。Release 沿用 debug 签名，适合自用与内部分发；正式发布前请换成自有 keystore。
 
 ## 目录结构
 
