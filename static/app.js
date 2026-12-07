@@ -678,9 +678,11 @@
               .join("");
 
             const hasGrammar = Array.isArray(sent.grammar) && sent.grammar.length > 0;
-            const grammarTag = hasGrammar
-              ? `<span class="sent-grammar-tag" data-p="${pIdx}" data-s="${sIdx}" title="查看语法解析">语法 ✓</span>`
-              : "";
+            const isRealSent = (sent.orig || "").trim().length > 4;
+            const grammarTag =
+              hasGrammar || isRealSent
+                ? `<span class="sent-grammar-tag ${hasGrammar ? "has-grammar" : ""}" data-p="${pIdx}" data-s="${sIdx}" title="${hasGrammar ? "已解析（点击查看）" : "点击进行整句语法解析"}">${hasGrammar ? "语法解析 ✓" : "语法解析"}</span>`
+                : "";
             const trHtml =
               state.showTrans && sent.tr
                 ? `<div class="sent-tr">${escapeHtml(sent.tr)}${grammarTag}</div>`
@@ -694,7 +696,7 @@
                 ${trHtml}
                 <div class="sent-tools">
                   <button class="sent-tools-btn btn-sent-speak" title="朗读整句" data-p="${pIdx}" data-s="${sIdx}">${SPEAKER_SVG}<span>朗读</span></button>
-                  <button class="sent-tools-btn btn-sent-grammar ${hasGrammar ? "has-grammar" : ""}" title="${hasGrammar ? "已解析（点击查看）" : "语法解析"}" data-p="${pIdx}" data-s="${sIdx}">${hasGrammar ? "语法 ✓" : "语法"}</button>
+                  <button class="sent-tools-btn btn-sent-grammar ${hasGrammar ? "has-grammar" : ""}" title="${hasGrammar ? "已解析（点击查看）" : "语法解析"}" data-p="${pIdx}" data-s="${sIdx}">${hasGrammar ? "语法解析 ✓" : "✨ 语法解析"}</button>
                   <button class="sent-tools-btn btn-reparse-para" title="重新解析本段" data-p="${pIdx}">↻ 重解析本段</button>
                 </div>
               </div>
@@ -1123,10 +1125,14 @@
         <button id="sheet-toggle-known" class="pill-btn">${known ? "取消熟词标记" : "我已认识"}</button>
       </div>
       ${selHintHtml}
+      ${loc ? `<div style="margin-top:10px;"><button id="sheet-open-grammar" class="small-btn" style="color:var(--accent);border-color:rgba(61,122,90,0.35);">✨ 没看懂整句？查看语法解析 →</button></div>` : ""}
       ${subsHtml}
     `);
 
     $("sheet-speak").addEventListener("click", () => speak(tok.t, a.lang));
+    if (loc) {
+      $("sheet-open-grammar")?.addEventListener("click", () => openGrammarSheet(loc.p, loc.s));
+    }
 
     const lookupBtn = $("sheet-ai-lookup");
     if (lookupBtn && loc) {

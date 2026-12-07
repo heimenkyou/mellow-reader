@@ -137,10 +137,10 @@ FORMAT_SPEC_EN = """输出格式（不可更改）：
       "notes": [
         {
           "w": "原句中出现的连续原文片段（单词、短语动词或固定搭配，如 turn it down）",
-          "r": "IPA 音标",
+          "r": "IPA 音标（常规单词可省略由本地词典补全，仅多音词/专有名词/短语填写）",
           "b": "词典原型（仅当发生词形变化时填写）",
           "pos": "词性",
-          "m": "结合当前语境的简体中文释义"
+          "m": "结合当前语境的极简简体中文释义（2~8字）"
         }
       ]
     }
@@ -259,7 +259,9 @@ PARSE_PROMPTS = {
 
 _CJK_SENT_RE = re.compile(r"[^。！？\n]+[。！？]+[」』）】\"']*|\S[^。！？\n]*")
 _EN_ABBR_RE = re.compile(
-    r"\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|No|Vol|Fig|vs|etc|e\.g|i\.e|a\.m|p\.m|U\.S|U\.K)\.",
+    r"\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|Ave|Rd|Blvd|No|Vol|Fig|vs|etc|e\.g|i\.e|a\.m|p\.m|U\.S|U\.K|"
+    r"Jan|Feb|Mar|Apr|Aug|Sept|Sep|Oct|Nov|Dec|Mon|Tue|Tues|Wed|Thu|Thurs|Fri|Sat|Sun|"
+    r"Corp|Inc|Ltd|Co|Gov|Sen|Rep|Gen|Col|Lt|Sgt|Capt|approx|est|pp?)\.",
     re.IGNORECASE,
 )
 _EN_SENT_SPLIT_RE = re.compile(r"(?<=[.!?])(?:[\"'”’)\]]*)(?=\s+(?:[A-Z0-9\uac00-\ud7af“\"'(]|$))")
@@ -732,6 +734,24 @@ def _merge_usage(acc: dict[str, Any], u: dict[str, Any]) -> None:
     acc["cost_rmb"] += u.get("cost_rmb", 0.0)
 
 
+def _lookup_en_ipa(word: str) -> str:
+    """Look up deterministic IPA from local CMU dict (0 LLM tokens); returns '' if unknown."""
+    clean = (word or "").strip()
+    if not clean or not re.fullmatch(r"[A-Za-z][A-Za-z'-]*", clean):
+        return ""
+    try:
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", SyntaxWarning)
+            import eng_to_ipa as ipa
+        res = ipa.convert(clean)
+        if res and "*" not in res:
+            return f"/{res}/"
+    except Exception:
+        pass
+    return ""
+
+
 def _merge_space_notes(
     original: str, notes: list[dict[str, Any]], lang: str
 ) -> list[str | dict[str, Any]]:
@@ -764,6 +784,10 @@ def _merge_space_notes(
                             continue
                         if sval:
                             tok_obj[k] = sval
+                if lang == "en" and not tok_obj.get("r"):
+                    local_ipa = _lookup_en_ipa(w)
+                    if local_ipa:
+                        tok_obj["r"] = local_ipa
                 spans.append((pos, end, tok_obj))
                 break
             search_from = pos + 1
@@ -884,12 +908,17 @@ def lookup_token(
     settings: dict[str, str], lang: str, sentence: str, word: str
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Look up a single word or selected span within its sentence context."""
-    return call_llm_json(
+    res, usage = call_llm_json(
         settings,
         render_prompt("lookup", settings.get("prompt_lookup")),
         {"lang": lang, "sentence": sentence, "word": word},
         timeout=45,
     )
+    if lang == "en" and isinstance(res, dict) and not res.get("r"):
+        local_ipa = _lookup_en_ipa(word)
+        if local_ipa:
+            res["r"] = local_ipa
+    return res, usage
 
 
 def explain_grammar(

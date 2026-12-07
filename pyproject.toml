@@ -8,4 +8,5 @@ dependencies = [
     "sudachipy>=0.6",
     "sudachidict-core",
     "edge-tts>=7.0",
+    "eng-to-ipa>=0.0.2",
 ]
