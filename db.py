@@ -685,8 +685,11 @@ class Database:
 
             base_t = old_tok if isinstance(old_tok, str) else old_tok.get("t", "")
             merged = {"t": base_t}
-            if isinstance(old_tok, dict) and old_tok.get("r"):
-                merged["r"] = old_tok["r"]
+            if isinstance(old_tok, dict):
+                if old_tok.get("r"):
+                    merged["r"] = old_tok["r"]
+                if old_tok.get("subs"):
+                    merged["subs"] = old_tok["subs"]
             for k in ("r", "b", "pos", "p", "m", "o"):
                 if token_obj.get(k):
                     merged[k] = token_obj[k]
@@ -707,8 +710,13 @@ class Database:
         sent_idx: int,
         selected: str,
         tok_obj: dict[str, Any],
-    ) -> list[Any] | None:
-        """Persist a user-selected span lookup into sent['tk'] while keeping exact original text."""
+    ) -> dict[str, Any] | None:
+        """Persist a user-selected span lookup without destroying annotated parent phrases."""
+        def _is_annotated(tok: Any) -> bool:
+            return isinstance(tok, dict) and any(
+                tok.get(k) for k in ("m", "r", "pos", "o")
+            )
+
         with self._lock, self._connect() as conn:
             row = conn.execute(
                 "SELECT paragraphs_json FROM articles WHERE id = ?", (article_id,)
@@ -725,13 +733,79 @@ class Database:
 
             pos = orig.find(selected)
             if pos == -1:
-                return old_tk
+                return {"mode": "none", "tk": old_tk}
             sel_end = pos + len(selected)
 
-            # Rebuild token list replacing the covered character range [pos, sel_end)
+            # Locate overlapping tokens
+            overlapping: list[tuple[int, int, int, Any]] = []
+            cursor = 0
+            for idx, tok in enumerate(old_tk):
+                t_str = tok if isinstance(tok, str) else tok.get("t", "")
+                t_start = cursor
+                t_end = cursor + len(t_str)
+                cursor = t_end
+                if not (t_end <= pos or t_start >= sel_end):
+                    overlapping.append((idx, t_start, t_end, tok))
+
+            if not overlapping:
+                return {"mode": "none", "tk": old_tk}
+
+            # Case 1: Exact match on a single token -> update in place
+            if len(overlapping) == 1:
+                idx, t_start, t_end, tok = overlapping[0]
+                if t_start == pos and t_end == sel_end:
+                    updated = dict(tok_obj)
+                    if isinstance(tok, dict) and tok.get("subs"):
+                        updated["subs"] = tok["subs"]
+                    old_tk[idx] = updated
+                    conn.execute(
+                        "UPDATE articles SET paragraphs_json = ?, updated_at = ? WHERE id = ?",
+                        (json.dumps(paragraphs, ensure_ascii=False), _utc_now(), article_id),
+                    )
+                    return {"mode": "replace", "token_idx": idx, "tk": old_tk}
+
+                # Case 2a: Strictly inside a single annotated token -> attach to tok["subs"]
+                if _is_annotated(tok):
+                    subs = list(tok.get("subs") or [])
+                    subs = [s for s in subs if s.get("t") != selected]
+                    subs.append(dict(tok_obj))
+                    tok["subs"] = subs
+                    conn.execute(
+                        "UPDATE articles SET paragraphs_json = ?, updated_at = ? WHERE id = ?",
+                        (json.dumps(paragraphs, ensure_ascii=False), _utc_now(), article_id),
+                    )
+                    return {
+                        "mode": "sub",
+                        "token_idx": idx,
+                        "parent_t": tok.get("t", ""),
+                        "tk": old_tk,
+                    }
+
+            # Case 2b: Spans multiple tokens where at least one is annotated -> save in sent["lookups"]
+            if any(_is_annotated(tok) for _, _, _, tok in overlapping):
+                lookups = list(sent.get("lookups") or [])
+                lookups = [
+                    lk
+                    for lk in lookups
+                    if not (lk.get("start") == pos and lk.get("end") == sel_end)
+                    and lk.get("t") != selected
+                ]
+                entry = dict(tok_obj)
+                entry["start"] = pos
+                entry["end"] = sel_end
+                lookups.append(entry)
+                sent["lookups"] = lookups
+                conn.execute(
+                    "UPDATE articles SET paragraphs_json = ?, updated_at = ? WHERE id = ?",
+                    (json.dumps(paragraphs, ensure_ascii=False), _utc_now(), article_id),
+                )
+                return {"mode": "span", "tk": old_tk}
+
+            # Case 3: Only unannotated tokens / plain strings -> merge into a single clickable token
             new_tk: list[Any] = []
             cursor = 0
             inserted = False
+            replaced_idx = None
             for tok in old_tk:
                 t_str = tok if isinstance(tok, str) else tok.get("t", "")
                 t_start = cursor
@@ -744,6 +818,7 @@ class Database:
                 if t_start < pos:
                     new_tk.append(t_str[: pos - t_start])
                 if not inserted:
+                    replaced_idx = len(new_tk)
                     new_tk.append(tok_obj)
                     inserted = True
                 if t_end > sel_end:
@@ -755,7 +830,7 @@ class Database:
                     "UPDATE articles SET paragraphs_json = ?, updated_at = ? WHERE id = ?",
                     (json.dumps(paragraphs, ensure_ascii=False), _utc_now(), article_id),
                 )
-            return sent["tk"]
+            return {"mode": "replace", "token_idx": replaced_idx, "tk": sent["tk"]}
 
     def update_sentence_grammar(
         self,

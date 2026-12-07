@@ -378,7 +378,14 @@
                   if (showRuby) inner = buildRubyHtml(tok.t, topAnno, a.lang);
                 }
 
-                const cls = isTarget ? "tok is-target" : "tok";
+                const hasSubs = Array.isArray(tok.subs) && tok.subs.length > 0;
+                const cls = [
+                  "tok",
+                  isTarget ? "is-target" : "",
+                  hasSubs ? "has-subs" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ");
                 return `<span class="${cls}" data-p="${pIdx}" data-s="${sIdx}" data-t="${tIdx}">${inner}</span>`;
               })
               .join("");
@@ -564,17 +571,46 @@
       sent_idx: Number(sentBlock.dataset.s),
       text,
     };
-    const label = text.length > 12 ? text.slice(0, 12) + "..." : text;
-    selBtn.textContent = `查选词「${label}」`;
+    const label = text.length > 14 ? text.slice(0, 14) + "..." : text;
+    selBtn.textContent = `🔍 查选词「${label}」`;
     selBtn.classList.remove("hidden");
-    const top = Math.max(8, rect.top - 40);
-    const left = Math.min(window.innerWidth - selBtn.offsetWidth - 12, Math.max(12, rect.left));
-    selBtn.style.top = `${top}px`;
-    selBtn.style.left = `${left}px`;
+
+    const isMobile =
+      window.matchMedia("(pointer: coarse)").matches || window.innerWidth <= 640;
+    if (isMobile) {
+      // On mobile, native OS copy/search menu sits right above/below the selection.
+      // Place our button at the bottom thumb zone (or below topbar if selection is near bottom).
+      selBtn.classList.add("is-mobile");
+      selBtn.style.left = "50%";
+      selBtn.style.transform = "translateX(-50%)";
+      if (rect.bottom > window.innerHeight - 110) {
+        selBtn.style.top = "62px";
+        selBtn.style.bottom = "auto";
+      } else {
+        selBtn.style.top = "auto";
+        selBtn.style.bottom = "calc(20px + env(safe-area-inset-bottom, 0px))";
+      }
+    } else {
+      selBtn.classList.remove("is-mobile");
+      selBtn.style.transform = "";
+      selBtn.style.bottom = "auto";
+      const top = rect.top < 56 ? rect.bottom + 8 : rect.top - 42;
+      const left = Math.min(
+        window.innerWidth - selBtn.offsetWidth - 12,
+        Math.max(12, rect.left)
+      );
+      selBtn.style.top = `${top}px`;
+      selBtn.style.left = `${left}px`;
+    }
   }
 
   document.addEventListener("mouseup", () => setTimeout(checkTextSelection, 20));
   document.addEventListener("selectionchange", () => setTimeout(checkTextSelection, 80));
+
+  $("sel-btn").addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  });
 
   $("sel-btn").addEventListener("click", async (e) => {
     e.stopPropagation();
@@ -588,7 +624,12 @@
         method: "POST",
         body: JSON.stringify(payload),
       });
-      renderTokenCard(res.token, res.sentence, null);
+      const loc =
+        res.mode === "replace" && res.token_idx != null
+          ? { p: payload.para_idx, s: payload.sent_idx, t: res.token_idx }
+          : null;
+      const selMeta = { payload, mode: res.mode, parent_t: res.parent_t };
+      renderTokenCard(res.token, res.sentence, loc, selMeta);
       fetchAndRenderArticle(state.article.id, true);
     } catch (err) {
       showSheet(`<div class="auth-err">${escapeHtml(err.message)}</div>`);
@@ -612,7 +653,38 @@
     }
   }
 
-  function renderTokenCard(tok, sentenceOrig, loc) {
+  function collectRelatedLookups(tok, loc) {
+    const subs = Array.isArray(tok.subs)
+      ? tok.subs.map((s) => ({ ...s, _source: "sub" }))
+      : [];
+    if (!loc || !state.article) return subs;
+    const sent = state.article.paragraphs?.[loc.p]?.sentences?.[loc.s];
+    const spanLookups = Array.isArray(sent?.lookups) ? sent.lookups : [];
+    if (!spanLookups.length) return subs;
+
+    // Find character range [tStart, tEnd) of this token
+    let cursor = 0;
+    let tStart = 0;
+    let tEnd = 0;
+    (sent.tk || []).forEach((item, idx) => {
+      const s = typeof item === "string" ? item : item.t || "";
+      if (idx === loc.t) {
+        tStart = cursor;
+        tEnd = cursor + s.length;
+      }
+      cursor += s.length;
+    });
+    const seen = new Set(subs.map((x) => x.t));
+    spanLookups.forEach((lk) => {
+      if (lk.end > tStart && lk.start < tEnd && !seen.has(lk.t)) {
+        seen.add(lk.t);
+        subs.push({ ...lk, _source: "span" });
+      }
+    });
+    return subs;
+  }
+
+  function renderTokenCard(tok, sentenceOrig, loc, selMeta = null) {
     const a = state.article;
     const known = isKnownToken(tok);
     const wordKey = tok.b || tok.t;
@@ -629,6 +701,41 @@
       ? `<div class="sheet-meaning">${escapeHtml(tok.m)}</div>`
       : `<div class="sheet-meaning muted">AI 预处理未标注此词，可点击下方按钮结合当前语境即时查询。</div>`;
 
+    const relatedLookups = collectRelatedLookups(tok, loc);
+    const subsHtml = relatedLookups.length
+      ? `
+      <div class="sub-lookups">
+        <div class="sub-lookups-title">词内拆分 / 关联划词</div>
+        ${relatedLookups
+          .map(
+            (sub, idx) => `
+          <div class="sub-lookup-item" data-sub-idx="${idx}">
+            <div class="sub-lookup-head">
+              <div>
+                <span class="sub-lookup-word">${escapeHtml(sub.t)}</span>
+                ${sub.r ? `<span class="sheet-reading">${escapeHtml(sub.r)}</span>` : ""}
+                ${sub.pos ? `<span class="badge">${escapeHtml(sub.pos)}</span>` : ""}
+              </div>
+              <button class="small-btn btn-sub-speak" data-sub-idx="${idx}">🔊</button>
+            </div>
+            <div style="font-size:14px;">${escapeHtml(sub.m || "")}</div>
+            <div class="sub-lookup-actions">
+              <button class="small-btn btn-sub-vocab" data-sub-idx="${idx}">+ 生词本</button>
+              ${loc ? `<button class="small-btn btn-sub-retry" data-sub-idx="${idx}">↻ 重查</button>` : ""}
+            </div>
+          </div>`
+          )
+          .join("")}
+      </div>`
+      : "";
+
+    const selHintHtml =
+      selMeta?.mode === "sub" && selMeta.parent_t
+        ? `<div class="sel-hint">已保留原短语「${escapeHtml(selMeta.parent_t)}」的注释，本次划词已关联保存在该短语下。</div>`
+        : selMeta?.mode === "span"
+        ? `<div class="sel-hint">已保留原文已有短语注释，本次跨词划词已关联保存。</div>`
+        : "";
+
     showSheet(`
       <div class="sheet-word-head">
         <div>
@@ -641,9 +748,12 @@
       ${meaningHtml}
       <div class="sheet-actions">
         ${!tok.m && loc ? `<button id="sheet-ai-lookup" class="primary-btn">AI 临查此词</button>` : ""}
+        ${tok.m && (loc || selMeta) ? `<button id="sheet-retry-lookup" class="pill-btn">↻ 重新查询</button>` : ""}
         ${tok.m ? `<button id="sheet-add-vocab" class="primary-btn">+ 加入生词本</button>` : ""}
         <button id="sheet-toggle-known" class="pill-btn">${known ? "取消熟词标记" : "我已认识"}</button>
       </div>
+      ${selHintHtml}
+      ${subsHtml}
     `);
 
     $("sheet-speak").addEventListener("click", () => speak(tok.t, a.lang));
@@ -665,7 +775,7 @@
           });
           a.paragraphs[loc.p].sentences[loc.s].tk[loc.t] = res.token;
           fetchAndRenderArticle(a.id, true);
-          renderTokenCard(res.token, sentenceOrig, loc);
+          renderTokenCard(res.token, sentenceOrig, loc, selMeta);
         } catch (err) {
           showToast(err.message, "error");
           lookupBtn.disabled = false;
@@ -673,6 +783,100 @@
         }
       });
     }
+
+    const retryBtn = $("sheet-retry-lookup");
+    if (retryBtn) {
+      retryBtn.addEventListener("click", async () => {
+        retryBtn.disabled = true;
+        retryBtn.textContent = "重查中...";
+        try {
+          if (loc) {
+            const res = await api("/api/lookup", {
+              method: "POST",
+              body: JSON.stringify({
+                article_id: a.id,
+                para_idx: loc.p,
+                sent_idx: loc.s,
+                token_idx: loc.t,
+              }),
+            });
+            a.paragraphs[loc.p].sentences[loc.s].tk[loc.t] = res.token;
+            fetchAndRenderArticle(a.id, true);
+            renderTokenCard(res.token, sentenceOrig, loc, selMeta);
+          } else if (selMeta?.payload) {
+            const res = await api("/api/lookup_selection", {
+              method: "POST",
+              body: JSON.stringify(selMeta.payload),
+            });
+            fetchAndRenderArticle(a.id, true);
+            renderTokenCard(res.token, res.sentence, loc, selMeta);
+          }
+          showToast("已重新查询", "success");
+        } catch (err) {
+          showToast(err.message, "error");
+          retryBtn.disabled = false;
+          retryBtn.textContent = "↻ 重新查询";
+        }
+      });
+    }
+
+    // Bind sub-lookup actions
+    $("sheet-body").querySelectorAll(".btn-sub-speak").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const sub = relatedLookups[Number(btn.dataset.subIdx)];
+        if (sub) speak(sub.t, a.lang);
+      });
+    });
+    $("sheet-body").querySelectorAll(".btn-sub-vocab").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const sub = relatedLookups[Number(btn.dataset.subIdx)];
+        if (!sub) return;
+        await api("/api/vocab", {
+          method: "POST",
+          body: JSON.stringify({
+            lang: a.lang,
+            word: sub.t,
+            base_form: sub.b || "",
+            reading: sub.r || "",
+            pitch: sub.p || "",
+            pos: sub.pos || "",
+            meaning: sub.m || "",
+            origin: sub.o || "",
+            context_sentence: sentenceOrig,
+            article_id: a.id,
+          }),
+        });
+        btn.textContent = "已加入 ✓";
+        btn.disabled = true;
+      });
+    });
+    $("sheet-body").querySelectorAll(".btn-sub-retry").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        if (!loc) return;
+        const sub = relatedLookups[Number(btn.dataset.subIdx)];
+        if (!sub) return;
+        btn.disabled = true;
+        btn.textContent = "重查中...";
+        try {
+          await api("/api/lookup_selection", {
+            method: "POST",
+            body: JSON.stringify({
+              article_id: a.id,
+              para_idx: loc.p,
+              sent_idx: loc.s,
+              text: sub.t,
+            }),
+          });
+          await fetchAndRenderArticle(a.id, true);
+          openTokenSheet(loc.p, loc.s, loc.t);
+          showToast(`已重查「${sub.t}」`, "success");
+        } catch (err) {
+          showToast(err.message, "error");
+          btn.disabled = false;
+          btn.textContent = "↻ 重查";
+        }
+      });
+    });
 
     const vocabBtn = $("sheet-add-vocab");
     if (vocabBtn) {
@@ -747,7 +951,8 @@
     showSheet(`
       <div class="sheet-word-head">
         <strong>整句解析</strong>
-        <div style="display:flex;gap:6px;">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+          <button id="sheet-retry-grammar" class="small-btn">↻ 重新分析语法</button>
           <button id="sheet-reparse-para" class="small-btn">↻ 重新解析本段</button>
           <button id="sheet-sent-speak" class="pill-btn">🔊 朗读</button>
         </div>
@@ -771,45 +976,64 @@
       openArticle(a.id);
     });
 
-    try {
-      const res = await api("/api/grammar", {
-        method: "POST",
-        body: JSON.stringify({ article_id: a.id, para_idx: p, sent_idx: s }),
-      });
-      sent.grammar = res.grammar;
-      const items = res.grammar || [];
-      $("grammar-sent-box").innerHTML = highlightGrammarSpans(sent.orig, items);
-      $("grammar-box").innerHTML = items.length
-        ? items
-            .map((g, idx) => {
-              const c = `g-c${idx % 6}`;
-              return `
-            <div class="grammar-item" data-gidx="${idx}">
-              <div class="grammar-pat"><span class="g-badge ${c}">${idx + 1}</span>${escapeHtml(g.pattern)} ${g.level ? `<span class="badge">${escapeHtml(g.level)}</span>` : ""}</div>
-              <div>${escapeHtml(g.meaning)}</div>
-              <div class="grammar-note">${escapeHtml(g.note)}</div>
-            </div>`;
-            })
-            .join("")
-        : `<div class="muted">未提取到特殊句型。</div>`;
-
-      const focusGrammar = (idx) => {
-        $("grammar-box").querySelectorAll(".grammar-item").forEach((el) => {
-          const match = Number(el.dataset.gidx) === idx;
-          el.classList.toggle("active", match);
-          if (match) el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    const loadGrammar = async (force = false) => {
+      const retryBtn = $("sheet-retry-grammar");
+      if (retryBtn) {
+        retryBtn.disabled = true;
+        retryBtn.textContent = force ? "重新分析中..." : "分析中...";
+      }
+      if (force) {
+        $("grammar-box").innerHTML = `<div class="muted">AI 正在重新分析语法...</div>`;
+      }
+      try {
+        const res = await api("/api/grammar", {
+          method: "POST",
+          body: JSON.stringify({ article_id: a.id, para_idx: p, sent_idx: s, force }),
         });
-      };
-      $("grammar-sent-box").querySelectorAll(".g-span").forEach((el) => {
-        el.addEventListener("click", () => focusGrammar(Number(el.dataset.gidx)));
-      });
-      $("grammar-box").querySelectorAll(".grammar-item").forEach((el) => {
-        el.addEventListener("click", () => focusGrammar(Number(el.dataset.gidx)));
-      });
-      fetchAndRenderArticle(a.id, true);
-    } catch (err) {
-      $("grammar-box").textContent = err.message;
-    }
+        sent.grammar = res.grammar;
+        const items = res.grammar || [];
+        $("grammar-sent-box").innerHTML = highlightGrammarSpans(sent.orig, items);
+        $("grammar-box").innerHTML = items.length
+          ? items
+              .map((g, idx) => {
+                const c = `g-c${idx % 6}`;
+                return `
+              <div class="grammar-item" data-gidx="${idx}">
+                <div class="grammar-pat"><span class="g-badge ${c}">${idx + 1}</span>${escapeHtml(g.pattern)} ${g.level ? `<span class="badge">${escapeHtml(g.level)}</span>` : ""}</div>
+                <div>${escapeHtml(g.meaning)}</div>
+                <div class="grammar-note">${escapeHtml(g.note)}</div>
+              </div>`;
+              })
+              .join("")
+          : `<div class="muted">未提取到特殊句型。</div>`;
+
+        const focusGrammar = (idx) => {
+          $("grammar-box").querySelectorAll(".grammar-item").forEach((el) => {
+            const match = Number(el.dataset.gidx) === idx;
+            el.classList.toggle("active", match);
+            if (match) el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          });
+        };
+        $("grammar-sent-box").querySelectorAll(".g-span").forEach((el) => {
+          el.addEventListener("click", () => focusGrammar(Number(el.dataset.gidx)));
+        });
+        $("grammar-box").querySelectorAll(".grammar-item").forEach((el) => {
+          el.addEventListener("click", () => focusGrammar(Number(el.dataset.gidx)));
+        });
+        fetchAndRenderArticle(a.id, true);
+        if (force) showToast("语法已重新分析", "success");
+      } catch (err) {
+        $("grammar-box").textContent = err.message;
+      } finally {
+        if (retryBtn) {
+          retryBtn.disabled = false;
+          retryBtn.textContent = "↻ 重新分析语法";
+        }
+      }
+    };
+
+    $("sheet-retry-grammar").addEventListener("click", () => loadGrammar(true));
+    loadGrammar(false);
   }
 
   // ---------- Vocab Modal ----------

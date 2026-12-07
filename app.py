@@ -327,8 +327,19 @@ def create_app(plugin: ReaderPlugin) -> Flask:
                 tok[k] = res[k]
         if tok.get("b") == tok["t"]:
             tok.pop("b", None)
-        db.insert_selection_token(article_id, para_idx, sent_idx, selected, tok)
-        return jsonify({"token": tok, "usage": usage, "sentence": sent["orig"]})
+        sel_res = db.insert_selection_token(
+            article_id, para_idx, sent_idx, selected, tok
+        ) or {}
+        return jsonify(
+            {
+                "token": tok,
+                "usage": usage,
+                "sentence": sent["orig"],
+                "mode": sel_res.get("mode", "replace"),
+                "token_idx": sel_res.get("token_idx"),
+                "parent_t": sel_res.get("parent_t"),
+            }
+        )
 
     @app.post("/api/grammar")
     def api_grammar():
@@ -336,6 +347,8 @@ def create_app(plugin: ReaderPlugin) -> Flask:
         article_id = int(data.get("article_id"))
         para_idx = int(data.get("para_idx"))
         sent_idx = int(data.get("sent_idx"))
+
+        force = bool(data.get("force", False))
 
         article = db.get_article(article_id)
         if not article:
@@ -345,7 +358,7 @@ def create_app(plugin: ReaderPlugin) -> Flask:
         except (IndexError, KeyError, TypeError):
             return jsonify({"error": "句子位置无效"}), 400
 
-        if sent.get("grammar"):
+        if sent.get("grammar") and not force:
             return jsonify({"grammar": sent["grammar"], "cached": True})
 
         try:
