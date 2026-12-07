@@ -163,9 +163,14 @@
         <label>本篇标注要求（修改后可重新解析全文）</label>
         <textarea id="info-criteria" rows="2"></textarea>
       </div>
-      <div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:14px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:14px;flex-wrap:wrap;">
+        <button id="btn-copy-raw" class="pill-btn" style="padding:7px 14px;font-size:13px;">📋 复制原文</button>
         <button id="btn-info-reparse" class="primary-btn" style="padding:7px 14px;font-size:13px;">按此要求重新解析全文</button>
       </div>
+      <details style="margin-bottom:14px;">
+        <summary style="cursor:pointer;font-size:13px;color:var(--ink-muted);user-select:none;">查看文章原文</summary>
+        <textarea id="info-raw-text" rows="6" readonly style="margin-top:8px;width:100%;font-size:13px;line-height:1.6;"></textarea>
+      </details>
       <div class="form-group" style="margin-bottom:0;">
         <label>解析运行日志</label>
         <pre id="info-logs" class="parse-logs" style="max-height:220px;margin-top:4px;"></pre>

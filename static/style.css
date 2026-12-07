@@ -611,8 +611,12 @@ body {
   cursor: pointer;
   vertical-align: middle;
 }
-.sent-grammar-tag.has-grammar { opacity: 0.95; font-weight: 600; }
+.sent-grammar-tag.has-grammar { opacity: 0.9; font-weight: 600; }
 .sent-grammar-tag:hover { opacity: 1; text-decoration: underline; }
+.sent-block.is-tools-open .sent-grammar-tag { display: none; }
+@media (hover: hover) {
+  .sent-block:hover .sent-grammar-tag { display: none; }
+}
 
 @media (hover: none), (max-width: 640px) {
   .sent-text { font-size: 19px; line-height: 2.2; }

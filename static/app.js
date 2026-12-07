@@ -678,11 +678,9 @@
               .join("");
 
             const hasGrammar = Array.isArray(sent.grammar) && sent.grammar.length > 0;
-            const isRealSent = (sent.orig || "").trim().length > 4;
-            const grammarTag =
-              hasGrammar || isRealSent
-                ? `<span class="sent-grammar-tag ${hasGrammar ? "has-grammar" : ""}" data-p="${pIdx}" data-s="${sIdx}" title="${hasGrammar ? "已解析（点击查看）" : "点击进行整句语法解析"}">${hasGrammar ? "语法解析 ✓" : "语法解析"}</span>`
-                : "";
+            const grammarTag = hasGrammar
+              ? `<span class="sent-grammar-tag has-grammar" data-p="${pIdx}" data-s="${sIdx}" title="已解析（点击查看）">语法解析 ✓</span>`
+              : "";
             const trHtml =
               state.showTrans && sent.tr
                 ? `<div class="sent-tr">${escapeHtml(sent.tr)}${grammarTag}</div>`
@@ -1468,6 +1466,7 @@
     `;
     if (resetCriteria) {
       $("info-criteria").value = a.criteria || "";
+      if ($("info-raw-text")) $("info-raw-text").value = a.raw_text || "";
     }
     const logsEl = $("info-logs");
     logsEl.textContent = (a.logs || []).join("\n") || "暂无运行日志";
@@ -1479,6 +1478,22 @@
     populateInfoModal(state.article, true);
     $("modal-info").classList.remove("hidden");
   }
+
+  $("btn-copy-raw").addEventListener("click", async () => {
+    const raw = state.article?.raw_text || "";
+    if (!raw) return showToast("暂无原文可复制", "warn");
+    try {
+      await navigator.clipboard.writeText(raw);
+      showToast("已复制文章原文到剪贴板", "success");
+    } catch (_) {
+      const ta = $("info-raw-text");
+      if (ta) {
+        ta.closest("details").open = true;
+        ta.select();
+        showToast("已展开原文，请手动全选复制", "info");
+      }
+    }
+  });
 
   $("btn-article-info").addEventListener("click", openInfoModal);
   $("btn-open-logs").addEventListener("click", openInfoModal);
