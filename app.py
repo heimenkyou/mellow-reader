@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
+import hashlib
 import io
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -439,5 +443,79 @@ def create_app(plugin: ReaderPlugin) -> Flask:
             return jsonify({"error": "缺少 word"}), 400
         db.remove_known_word(lang, word)
         return jsonify({"known_words": db.get_known_words(lang)})
+
+    # ---------- TTS Audio (Edge Neural TTS + Youdao fallback) ----------
+
+    _TTS_VOICES = {
+        "ja": "ja-JP-NanamiNeural",
+        "ko": "ko-KR-SunHiNeural",
+        "en": "en-US-AriaNeural",
+    }
+    _YOUDAO_LE = {"ja": "jap", "ko": "ko", "en": "eng"}
+
+    def _synthesize_edge_tts(text: str, voice: str) -> bytes:
+        import edge_tts
+
+        async def _run() -> bytes:
+            comm = edge_tts.Communicate(text, voice)
+            buf = bytearray()
+            async for chunk in comm.stream():
+                if chunk.get("type") == "audio":
+                    buf.extend(chunk["data"])
+            return bytes(buf)
+
+        return asyncio.run(_run())
+
+    def _synthesize_youdao_tts(text: str, le: str) -> bytes:
+        url = (
+            "https://dict.youdao.com/dictvoice?audio="
+            + urllib.parse.quote(text)
+            + f"&le={le}"
+        )
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            return resp.read()
+
+    @app.get("/api/tts")
+    def api_tts():
+        text = (request.args.get("text") or "").strip()
+        lang = (request.args.get("lang") or "ja").strip()
+        if lang not in _TTS_VOICES:
+            lang = "en"
+        if not text:
+            return jsonify({"error": "缺少朗读文本"}), 400
+        if len(text) > 400:
+            text = text[:400]
+
+        cache_dir = plugin.context.data_dir / "tts_cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        key = hashlib.sha256(f"{lang}:{text}".encode("utf-8")).hexdigest()[:32]
+        cache_file = cache_dir / f"{key}.mp3"
+
+        if cache_file.exists() and cache_file.stat().st_size > 0:
+            audio_bytes = cache_file.read_bytes()
+        else:
+            audio_bytes = b""
+            try:
+                audio_bytes = _synthesize_edge_tts(text, _TTS_VOICES[lang])
+            except Exception as exc:
+                plugin.logger.warning("edge-tts failed (%s), falling back to youdao", exc)
+            if not audio_bytes:
+                try:
+                    audio_bytes = _synthesize_youdao_tts(text, _YOUDAO_LE[lang])
+                except Exception as exc:
+                    plugin.logger.warning("youdao-tts failed: %s", exc)
+                    return jsonify({"error": "语音合成失败"}), 502
+            if audio_bytes:
+                try:
+                    cache_file.write_bytes(audio_bytes)
+                except OSError:
+                    pass
+
+        return Response(
+            audio_bytes,
+            mimetype="audio/mpeg",
+            headers={"Cache-Control": "private, max-age=604800"},
+        )
 
     return app

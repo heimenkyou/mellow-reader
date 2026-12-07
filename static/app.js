@@ -121,13 +121,84 @@
     return `<ruby>${escapeHtml(surface)}<rt>${escapeHtml(topText)}</rt></ruby>`;
   }
 
+  let cachedVoices = [];
+  if ("speechSynthesis" in window) {
+    const refreshVoices = () => {
+      cachedVoices = window.speechSynthesis.getVoices() || [];
+    };
+    refreshVoices();
+    window.speechSynthesis.addEventListener?.("voiceschanged", refreshVoices);
+  }
+
+  function pickLocalVoice(lang) {
+    const prefix = lang === "ja" ? "ja" : lang === "ko" ? "ko" : "en";
+    const voices = cachedVoices.length
+      ? cachedVoices
+      : ("speechSynthesis" in window ? window.speechSynthesis.getVoices() : []);
+    const matched = voices.filter((v) =>
+      (v.lang || "").toLowerCase().startsWith(prefix)
+    );
+    if (!matched.length) return null;
+    return (
+      matched.find((v) => /natural|online|google|nanami|sunhi|aria/i.test(v.name)) ||
+      matched[0]
+    );
+  }
+
+  function speakLocal(text, lang) {
+    if (!("speechSynthesis" in window)) {
+      showToast("当前浏览器不支持本地朗读", "warn");
+      return;
+    }
+    const voice = pickLocalVoice(lang);
+    const voices = cachedVoices.length
+      ? cachedVoices
+      : window.speechSynthesis.getVoices() || [];
+    if (voices.length > 0 && !voice) {
+      showToast("当前设备未安装该语种的本地语音包", "warn");
+      return;
+    }
+    try {
+      window.speechSynthesis.cancel();
+    } catch (_) {}
+    setTimeout(() => {
+      try {
+        window.speechSynthesis.resume?.();
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = lang === "ja" ? "ja-JP" : lang === "ko" ? "ko-KR" : "en-US";
+        if (voice) u.voice = voice;
+        u.rate = 0.95;
+        window.speechSynthesis.speak(u);
+      } catch (_) {}
+    }, 60);
+  }
+
   function speak(text, lang) {
-    if (!("speechSynthesis" in window)) return;
-    window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = lang === "ja" ? "ja-JP" : lang === "ko" ? "ko-KR" : "en-US";
-    u.rate = 0.95;
-    window.speechSynthesis.speak(u);
+    const clean = (text || "").trim();
+    if (!clean) return;
+    if ("speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch (_) {}
+    }
+    if (!state.ttsAudio) {
+      state.ttsAudio = new Audio();
+    }
+    const audio = state.ttsAudio;
+    audio.pause();
+    const url = `/api/tts?lang=${encodeURIComponent(lang || "en")}&text=${encodeURIComponent(clean)}`;
+    let fellBack = false;
+    const fallback = () => {
+      if (fellBack) return;
+      fellBack = true;
+      speakLocal(clean, lang);
+    };
+    audio.onerror = fallback;
+    audio.src = url;
+    const p = audio.play();
+    if (p && typeof p.catch === "function") {
+      p.catch(() => fallback());
+    }
   }
 
   function detectLangClient(text) {
