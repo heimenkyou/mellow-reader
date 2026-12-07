@@ -1,4 +1,4 @@
-"""Standalone runner for Yomu Reader (no MiniHost installation required)."""
+"""Standalone runner for Yomu Reader (no Villula installation required)."""
 
 from __future__ import annotations
 

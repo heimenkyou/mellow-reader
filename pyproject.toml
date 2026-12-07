@@ -1,7 +1,7 @@
 [project]
-name = "minihost-reader"
+name = "villula-reader"
 version = "0.1.0"
-description = "AI-assisted foreign language reading plugin for MiniHost"
+description = "AI-assisted foreign language reading plugin for Villula"
 requires-python = ">=3.11"
 dependencies = [
     "Flask>=3.1,<4",
