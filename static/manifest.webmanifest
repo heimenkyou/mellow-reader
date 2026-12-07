@@ -5,5 +5,13 @@
   "display": "standalone",
   "background_color": "#f6f5ec",
   "theme_color": "#f6f5ec",
-  "description": "AI 预处理沉浸式外语阅读器"
+  "description": "AI 预处理沉浸式外语阅读器",
+  "icons": [
+    {
+      "src": "/static/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
 }

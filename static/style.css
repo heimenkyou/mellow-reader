@@ -323,6 +323,12 @@ body {
   align-items: center;
   justify-content: center;
   padding: 36px 20px 56px;
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(circle at 12% 18%, rgba(61, 122, 90, 0.11) 0%, transparent 42%),
+    radial-gradient(circle at 88% 82%, rgba(194, 106, 27, 0.10) 0%, transparent 44%),
+    radial-gradient(rgba(38, 37, 34, 0.065) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 22px 22px;
 }
 .landing-grid {
   width: 100%;
