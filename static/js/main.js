@@ -2,8 +2,8 @@ import { state, $, actions, api } from "./state.js";
 import { bindPdfEvents } from "./pdf_sync.js";
 import { bindTtsEvents } from "./tts.js";
 import { bindSheetEvents } from "./sheets.js";
-import { bindSelectionEvents, bindReaderToggleEvents, startPolling } from "./reader.js";
-import { bindSidebarEvents, loadArticles, toggleSidebar } from "./sidebar.js";
+import { bindSelectionEvents, bindReaderToggleEvents, openArticle, startPolling } from "./reader.js";
+import { bindSidebarEvents, closeCurrentArticle, loadArticles, toggleSidebar } from "./sidebar.js";
 import { bindModalEvents } from "./modals.js";
 
 actions.toggleSidebar = toggleSidebar;
@@ -32,7 +32,21 @@ async function enterWorkspace() {
   $("workspace").classList.remove("hidden");
   $("api-key-warning").classList.toggle("hidden", state.hasApiKey);
   await loadArticles();
+  const initId = Number(new URLSearchParams(window.location.search).get("article") || 0);
+  if (initId > 0) {
+    await openArticle(initId, { pushUrl: false });
+  }
 }
+
+window.addEventListener("popstate", () => {
+  if (!state.authenticated) return;
+  const id = Number(new URLSearchParams(window.location.search).get("article") || 0);
+  if (id > 0) {
+    openArticle(id, { pushUrl: false });
+  } else {
+    closeCurrentArticle(false, { pushUrl: false });
+  }
+});
 
 
 async function submitAuth() {

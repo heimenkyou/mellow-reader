@@ -1,10 +1,10 @@
 import { state, $, actions, SPEAKER_SVG, showToast, api, escapeHtml, hasKanji, buildRubyHtml } from "./state.js";
-import { highlightSpeakingSentence, jumpReadAllTo, speak } from "./tts.js";
+import { highlightSpeakingSentence, jumpReadAllTo, speak, stopReadAll } from "./tts.js";
 import { syncPdfLayout, syncPdfToSentence } from "./pdf_sync.js";
 import { openTokenSheet, openGrammarSheet } from "./sheets.js";
 
 
-export async function openArticle(id) {
+export async function openArticle(id, { pushUrl = true } = {}) {
   if (state.article?.id !== id && state.tts.active) {
     stopReadAll();
   }
@@ -13,6 +13,13 @@ export async function openArticle(id) {
     state.pollTimer = null;
   }
   await fetchAndRenderArticle(id);
+  if (state.article && state.article.id === id && pushUrl) {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("article") !== String(id)) {
+      url.searchParams.set("article", String(id));
+      window.history.pushState({ articleId: id }, "", url);
+    }
+  }
   actions.loadArticles();
   if (state.article && state.article.status === "parsing") {
     startPolling(id);

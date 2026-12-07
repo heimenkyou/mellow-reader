@@ -258,7 +258,7 @@ export async function loadArticles() {
   });
 }
 
-export function closeCurrentArticle(refresh = true) {
+export function closeCurrentArticle(refresh = true, { pushUrl = true } = {}) {
   if (state.tts.active) stopReadAll();
   if (state.pollTimer) {
     clearInterval(state.pollTimer);
@@ -267,6 +267,13 @@ export function closeCurrentArticle(refresh = true) {
   state.article = null;
   state.pdfLoadedArticleId = 0;
   state.pdfLocateSeq++;
+  if (pushUrl) {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("article")) {
+      url.searchParams.delete("article");
+      window.history.pushState({ articleId: null }, "", url);
+    }
+  }
   $("reader-area").classList.add("hidden");
   $("pdf-pane").classList.add("hidden");
   $("pdf-page-img")?.removeAttribute("src");
