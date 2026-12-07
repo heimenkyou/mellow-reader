@@ -692,6 +692,13 @@
     if (state.tts.currentLoc) {
       highlightSpeakingSentence(state.tts.currentLoc, false);
     }
+    if (!localStorage.getItem("yomu_seen_sent_tools")) {
+      const blocks = Array.from(document.querySelectorAll("#reader-content .sent-block"));
+      const firstReal =
+        blocks.find((b) => (b.querySelector(".sent-text")?.textContent || "").trim().length > 4) ||
+        blocks[0];
+      if (firstReal) firstReal.classList.add("is-tools-open");
+    }
   }
 
   function bindReaderEvents() {
@@ -753,10 +760,29 @@
       });
     });
 
-    container.querySelectorAll(".sent-tr").forEach((tr) => {
-      tr.addEventListener("click", (e) => {
-        if (e.target.closest(".sent-grammar-tag")) return;
-        const block = tr.closest(".sent-block");
+    container.querySelectorAll(".sent-tools-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        localStorage.setItem("yomu_seen_sent_tools", "1");
+      });
+    });
+
+    const activateBlockTools = (block) => {
+      if (!block) return;
+      container.querySelectorAll(".sent-block.is-tools-open").forEach((b) => {
+        if (b !== block) b.classList.remove("is-tools-open");
+      });
+      block.classList.add("is-tools-open");
+    };
+
+    container.querySelectorAll(".sent-block").forEach((block) => {
+      // Touching or swiping past a sentence reveals its pre-reserved bottom bar with zero layout shift
+      block.addEventListener(
+        "touchstart",
+        () => activateBlockTools(block),
+        { passive: true }
+      );
+      block.addEventListener("click", (e) => {
+        if (e.target.closest(".tok, .sent-tools-btn, .sent-grammar-tag")) return;
         const wasOpen = block.classList.contains("is-tools-open");
         container.querySelectorAll(".sent-block.is-tools-open").forEach((b) => {
           b.classList.remove("is-tools-open");
