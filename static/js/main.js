@@ -105,6 +105,15 @@ $("inp-auth-code").addEventListener("keydown", (e) => {
   } catch (err) {
     showAuthGate();
   }
+
+  const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+  if (isIos && !window.navigator.standalone && !localStorage.getItem("mellow_ios_tip_dismissed")) {
+    $("ios-pwa-tip")?.classList.remove("hidden");
+  }
+  $("btn-ios-tip-close")?.addEventListener("click", () => {
+    localStorage.setItem("mellow_ios_tip_dismissed", "1");
+    $("ios-pwa-tip")?.classList.add("hidden");
+  });
 })();
 
 actions.showAuthGate = showAuthGate;

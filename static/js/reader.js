@@ -510,3 +510,4 @@ $("btn-trans").addEventListener("click", () => {
 actions.openArticle = openArticle;
 actions.fetchAndRenderArticle = fetchAndRenderArticle;
 actions.renderReader = renderReader;
+actions.updateControlButtons = updateControlButtons;

@@ -737,18 +737,31 @@ body {
   border-radius: 4px;
 }
 
+.pdf-mobile-collapse {
+  display: none;
+}
+
 @media (max-width: 860px) {
   .reader-container.is-pdf-split .reader-split-wrap {
     flex-direction: column;
     gap: 12px;
   }
+  .pdf-mobile-collapse {
+    display: inline-flex;
+  }
   .pdf-pane {
     position: sticky;
-    top: 56px;
+    top: 84px;
     z-index: 15;
     width: 100%;
     flex: none;
-    height: 40vh;
+    height: 38vh;
+  }
+  .pdf-pane.is-collapsed {
+    height: auto;
+  }
+  .pdf-pane.is-collapsed .pdf-pane-body {
+    display: none;
   }
 }
 
@@ -1114,15 +1127,60 @@ rt {
 }
 
 @media (max-width: 640px) {
-  .topbar { padding: 8px 10px; gap: 4px; }
+  .topbar {
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    gap: 6px;
+  }
+  .topbar-left { flex: 1 1 auto; min-width: 0; }
   .topbar-right { display: none; }
+  .topbar-actions {
+    order: 3;
+    width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+    gap: 6px;
+  }
+  .topbar-actions::-webkit-scrollbar { display: none; }
+  .topbar-actions > * { flex-shrink: 0; }
   .sidebar-mobile-actions { display: flex; }
   .sidebar-footer { border-top: none; }
-  .top-title { font-size: 14px; max-width: 150px; }
-  .pill-btn { padding: 4px 8px; font-size: 11px; }
+  .top-title { font-size: 14px; max-width: none; }
+  .pill-btn { padding: 5px 10px; font-size: 12px; }
   .icon-btn { padding: 5px; }
-  .reader-container { padding: 12px 14px 90px; }
+  .reader-container { padding: 12px 14px 96px; }
+  .tts-player {
+    max-width: calc(100vw - 24px);
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    padding: 6px 10px;
+    gap: 4px;
+  }
+  .modal { padding: 10px; }
+  .modal-card { max-height: 86vh; padding: 16px 14px; }
   .form-group input, .form-group textarea, .form-group select { font-size: 16px; }
+}
+
+.ios-pwa-tip {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  z-index: 55;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  box-shadow: var(--shadow);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.ios-pwa-tip .small-btn {
+  flex-shrink: 0;
 }
 
 .sheet-handle {

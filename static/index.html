@@ -162,7 +162,10 @@
                 <span id="pdf-page-label" class="pdf-page-label">第 1 页</span>
                 <button id="btn-pdf-next" class="small-btn" title="下一页">›</button>
               </div>
-              <button id="btn-pdf-close" class="icon-btn" title="关闭对照" aria-label="关闭对照" style="padding:2px 6px;font-size:16px;">&times;</button>
+              <div style="display:flex;align-items:center;gap:4px;">
+                <button id="btn-pdf-collapse" class="small-btn pdf-mobile-collapse" title="收起或展开 PDF">收起</button>
+                <button id="btn-pdf-close" class="icon-btn" title="关闭对照" aria-label="关闭对照" style="padding:2px 6px;font-size:16px;">&times;</button>
+              </div>
             </div>
             <div id="pdf-pane-body" class="pdf-pane-body">
               <div id="pdf-page-stage" class="pdf-page-stage">
@@ -499,6 +502,10 @@
     </div>
   </div>
 
+  <div id="ios-pwa-tip" class="ios-pwa-tip hidden">
+    <span>📱 iOS 用户：在 Safari 点底部「分享」→「添加到主屏幕」，即可全屏作为 App 使用</span>
+    <button id="btn-ios-tip-close" class="small-btn">知道了</button>
+  </div>
   <script type="module" src="/static/js/main.js"></script>
 </body>
 </html>

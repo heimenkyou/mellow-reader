@@ -1,4 +1,4 @@
-import { state, $, api, showToast } from "./state.js";
+import { state, $, actions, api, showToast } from "./state.js";
 
 export function drawPdfHighlights(rects) {
   const layer = $("pdf-highlight-layer");
@@ -117,15 +117,22 @@ export function bindPdfEvents() {
 $("btn-pdf-split").addEventListener("click", () => {
   state.pdfSplitOpen = !state.pdfSplitOpen;
   localStorage.setItem("yomu_pdf_split", state.pdfSplitOpen ? "on" : "off");
-  updateControlButtons();
+  actions.updateControlButtons?.();
   syncPdfLayout();
 });
 
 $("btn-pdf-close").addEventListener("click", () => {
   state.pdfSplitOpen = false;
   localStorage.setItem("yomu_pdf_split", "off");
-  updateControlButtons();
+  actions.updateControlButtons?.();
   syncPdfLayout();
+});
+
+$("btn-pdf-collapse")?.addEventListener("click", () => {
+  const pane = $("pdf-pane");
+  if (!pane) return;
+  const collapsed = pane.classList.toggle("is-collapsed");
+  $("btn-pdf-collapse").textContent = collapsed ? "展开" : "收起";
 });
 
 $("btn-pdf-prev").addEventListener("click", () => {
