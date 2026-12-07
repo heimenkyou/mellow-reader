@@ -10,21 +10,47 @@
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
-  <!-- Auth Gate -->
-  <div id="view-auth" class="container hidden">
-    <div class="auth-card">
-      <h2 id="auth-title">登录 Mellow 阅读器</h2>
-      <p id="auth-desc" class="muted">使用账号登录，或以游客身份直接浏览已有文章</p>
-      <div class="form-group" style="margin-top:16px;">
-        <input id="inp-auth-user" type="text" placeholder="账号（默认 admin，可留空）" autocomplete="username" />
+  <!-- Landing Showcase & Auth Gate -->
+  <div id="view-auth" class="landing-wrap hidden">
+    <div class="landing-grid">
+      <section class="landing-hero">
+        <div class="landing-badge">Mellow · 开源外语精读工具 · AGPL-3.0</div>
+        <h1 class="landing-title">读外语长文与原版书，<br />本该安静纯粹。</h1>
+        <p class="landing-sub">AI 在后台预处理注音、词义与语法，正文保持纸张般干净排版。支持<strong>英语 · 日语 · 韩语</strong>，PC 与手机体验一致。</p>
+        <div class="landing-features">
+          <div class="landing-feat">
+            <div class="landing-feat-title">✨ 0ms 语境查词</div>
+            <div class="landing-feat-desc">词义、IPA 音标、假名声调与活用原型后台预生成，点词秒开，不打断阅读节奏。</div>
+          </div>
+          <div class="landing-feat">
+            <div class="landing-feat-title">📄 PDF 原书左右对照</div>
+            <div class="landing-feat-desc">整书按目录拆章存为草稿，点句自动定位高亮原书页码，支持双向点击跳转。</div>
+          </div>
+          <div class="landing-feat">
+            <div class="landing-feat-title">🔊 神经网络语音连读</div>
+            <div class="landing-feat-desc">内置 Edge TTS 流式朗读，支持全文连续播放、当前句高亮跟随与倍速调节。</div>
+          </div>
+          <div class="landing-feat">
+            <div class="landing-feat-title">🌐 0 费用离线网页 AI</div>
+            <div class="landing-feat-desc">支持导出 Prompt 给网页版 AI 解析再粘回 JSON，无需 API Key 也能完整使用。</div>
+          </div>
+        </div>
+      </section>
+
+      <div class="auth-card">
+        <h2 id="auth-title">登录 Mellow 阅读器</h2>
+        <p id="auth-desc" class="muted">使用账号登录，或以游客身份直接浏览已有文章</p>
+        <div class="form-group" style="margin-top:16px;">
+          <input id="inp-auth-user" type="text" placeholder="账号（默认 admin，可留空）" autocomplete="username" />
+        </div>
+        <div class="form-group">
+          <input id="inp-auth-code" type="password" placeholder="密码（至少 4 位）" autocomplete="current-password" />
+        </div>
+        <div id="auth-err" class="auth-err hidden"></div>
+        <button id="btn-auth-submit" class="primary-btn" style="width:100%;">账号登录</button>
+        <div style="text-align:center;margin:12px 0;font-size:12px;color:var(--ink-muted);">或</div>
+        <button id="btn-guest-login" class="pill-btn" style="width:100%;padding:10px 16px;">👤 游客登录（直接浏览与阅读）</button>
       </div>
-      <div class="form-group">
-        <input id="inp-auth-code" type="password" placeholder="密码（至少 4 位）" autocomplete="current-password" />
-      </div>
-      <div id="auth-err" class="auth-err hidden"></div>
-      <button id="btn-auth-submit" class="primary-btn" style="width:100%;">账号登录</button>
-      <div style="text-align:center;margin:12px 0;font-size:12px;color:var(--ink-muted);">或</div>
-      <button id="btn-guest-login" class="pill-btn" style="width:100%;padding:10px 16px;">👤 游客登录（直接浏览与阅读）</button>
     </div>
   </div>
 
