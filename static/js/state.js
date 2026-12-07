@@ -162,3 +162,8 @@ export function detectLangClient(text) {
 export function langLabel(lang) {
   return lang === "ja" ? "日语" : lang === "ko" ? "韩语" : "英语";
 }
+
+export function isKnownToken(tok) {
+  if (!tok || typeof tok === "string") return false;
+  return state.knownSet.has(tok.t) || (tok.b && state.knownSet.has(tok.b));
+}

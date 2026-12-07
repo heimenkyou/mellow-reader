@@ -1,4 +1,4 @@
-import { state, $, actions, SPEAKER_SVG, showToast, withBtnLoading, api, escapeHtml, hasKanji, buildRubyHtml } from "./state.js";
+import { state, $, actions, SPEAKER_SVG, showToast, withBtnLoading, api, escapeHtml, hasKanji, buildRubyHtml, isKnownToken } from "./state.js";
 import { speak } from "./tts.js";
 
 
@@ -48,10 +48,10 @@ function collectRelatedLookups(tok, loc) {
   return subs;
 }
 
-async function reparseParagraph(articleId, paraIdx, btn = null) {
+export async function reparseParagraph(articleId, paraIdx, btn = null) {
   if (!state.hasApiKey) {
     showToast("请先在设置中填写 AI API Key", "warn");
-    openSettingsModal();
+    actions.openSettingsModal();
     return;
   }
   const run = async () => {
@@ -61,7 +61,7 @@ async function reparseParagraph(articleId, paraIdx, btn = null) {
         body: JSON.stringify({ para_idx: paraIdx }),
       });
       showToast(`已提交第 ${paraIdx + 1} 段重新解析`, "success");
-      openArticle(articleId);
+      actions.openArticle(articleId);
     } catch (err) {
       showToast(err.message, "error");
     }
@@ -99,13 +99,13 @@ async function lookupTokenAtLoc(article, loc, sentenceOrig, selMeta) {
     }),
   });
   article.paragraphs[loc.p].sentences[loc.s].tk[loc.t] = res.token;
-  fetchAndRenderArticle(article.id, true);
+  actions.fetchAndRenderArticle(article.id, true);
   actions.loadArticles();
   renderTokenCard(res.token, sentenceOrig, loc, selMeta);
   return res.token;
 }
 
-function renderTokenCard(tok, sentenceOrig, loc, selMeta = null) {
+export function renderTokenCard(tok, sentenceOrig, loc, selMeta = null) {
   const a = state.article;
   const known = isKnownToken(tok);
   const wordKey = tok.b || tok.t;
@@ -208,7 +208,7 @@ function renderTokenCard(tok, sentenceOrig, loc, selMeta = null) {
               method: "POST",
               body: JSON.stringify(selMeta.payload),
             });
-            fetchAndRenderArticle(a.id, true);
+            actions.fetchAndRenderArticle(a.id, true);
             renderTokenCard(res.token, res.sentence, loc, selMeta);
           }
           showToast("已重新查询", "success");
@@ -252,7 +252,7 @@ function renderTokenCard(tok, sentenceOrig, loc, selMeta = null) {
             text: sub.t,
           }),
         });
-        await fetchAndRenderArticle(a.id, true);
+        await actions.fetchAndRenderArticle(a.id, true);
         openTokenSheet(loc.p, loc.s, loc.t);
         showToast(`已重查「${sub.t}」`, "success");
       } catch (err) {
@@ -382,7 +382,7 @@ export async function openGrammarSheet(p, s) {
       $("grammar-box").querySelectorAll(".grammar-item").forEach((el) => {
         el.addEventListener("click", () => focusGrammar(Number(el.dataset.gidx)));
       });
-      fetchAndRenderArticle(a.id, true);
+      actions.fetchAndRenderArticle(a.id, true);
       actions.loadArticles();
       if (force) showToast("语法已重新分析", "success");
     } catch (err) {

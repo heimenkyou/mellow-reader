@@ -1,7 +1,7 @@
-import { state, $, actions, SPEAKER_SVG, showToast, api, escapeHtml, hasKanji, buildRubyHtml } from "./state.js";
+import { state, $, actions, SPEAKER_SVG, showToast, api, escapeHtml, hasKanji, buildRubyHtml, isKnownToken } from "./state.js";
 import { highlightSpeakingSentence, jumpReadAllTo, speak, stopReadAll } from "./tts.js";
 import { syncPdfLayout, syncPdfToSentence } from "./pdf_sync.js";
-import { openTokenSheet, openGrammarSheet } from "./sheets.js";
+import { openTokenSheet, openGrammarSheet, renderTokenCard, reparseParagraph } from "./sheets.js";
 
 
 export async function openArticle(id, { pushUrl = true } = {}) {
@@ -78,11 +78,6 @@ export function updateControlButtons() {
     btnPdf.classList.toggle("active", hasBook && state.pdfSplitOpen);
     btnPdf.textContent = state.pdfSplitOpen ? "📄 对照·开" : "📄 对照";
   }
-}
-
-function isKnownToken(tok) {
-  if (!tok || typeof tok === "string") return false;
-  return state.knownSet.has(tok.t) || (tok.b && state.knownSet.has(tok.b));
 }
 
 function buildParagraphHtml(a, para, pIdx) {

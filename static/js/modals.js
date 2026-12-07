@@ -580,3 +580,4 @@ $("btn-logout").addEventListener("click", async () => {
 actions.populateInfoModal = populateInfoModal;
 actions.openInfoModal = openInfoModal;
 actions.openOfflineAiModal = openOfflineAiModal;
+actions.openSettingsModal = openSettingsModal;
