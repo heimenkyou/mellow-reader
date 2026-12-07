@@ -403,9 +403,6 @@
     $("workspace").classList.remove("hidden");
     $("api-key-warning").classList.toggle("hidden", state.hasApiKey);
     await loadArticles();
-    if (!state.article && state.articles.length) {
-      openArticle(state.articles[0].id);
-    }
   }
 
   function toggleSidebar(force) {
@@ -421,11 +418,58 @@
     }
   }
 
+  function renderHomeArticleList() {
+    const box = $("empty-state");
+    if (!state.articles.length) {
+      box.innerHTML = `
+        <p class="muted" style="margin-bottom:14px;">暂无文章，点击下方按钮导入日语 / 英语 / 韩语文章开始阅读。</p>
+        <button id="btn-home-import" class="primary-btn">+ 导入新文章</button>
+      `;
+      $("btn-home-import")?.addEventListener("click", () => $("btn-new-article").click());
+      return;
+    }
+    const cards = state.articles
+      .map((a) => {
+        const statusLabel =
+          a.status === "draft"
+            ? "未解析"
+            : a.status === "parsing"
+            ? `解析中 ${a.done_paras}/${a.total_paras}段`
+            : a.status === "partial"
+            ? "部分失败"
+            : "已就绪";
+        const costStr = a.cost_rmb > 0 ? `¥${Number(a.cost_rmb).toFixed(4)}` : "";
+        return `
+          <div class="home-article-card" data-id="${a.id}">
+            <div class="home-article-title">${escapeHtml(a.title)}</div>
+            <div class="home-article-meta">
+              <span class="badge ${a.lang}">${langLabel(a.lang)}</span>
+              <span>${statusLabel}</span>
+              ${costStr ? `<span>${costStr}</span>` : ""}
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+    box.innerHTML = `
+      <div class="home-list-head">
+        <h2 style="margin:0;font-size:18px;">选择文章开始阅读</h2>
+        <button id="btn-home-import" class="primary-btn" style="padding:7px 14px;font-size:13px;">+ 导入</button>
+      </div>
+      <div class="home-article-grid">${cards}</div>
+    `;
+    $("btn-home-import")?.addEventListener("click", () => $("btn-new-article").click());
+    box.querySelectorAll(".home-article-card").forEach((el) => {
+      el.addEventListener("click", () => openArticle(Number(el.dataset.id)));
+    });
+  }
+
   // ---------- Sidebar Article List ----------
 
   async function loadArticles() {
     const data = await api("/api/articles");
     state.articles = data.articles || [];
+    renderHomeArticleList();
     const tu = data.total_usage || {};
     const totalTok = (tu.prompt_tokens || 0) + (tu.completion_tokens || 0);
     $("sidebar-footer").textContent = `累计花费: ¥${Number(tu.cost_rmb || 0).toFixed(4)} · ${totalTok.toLocaleString()} tok`;
