@@ -933,3 +933,62 @@ def explain_grammar(
     )
     grammar = data.get("grammar")
     return (grammar if isinstance(grammar, list) else []), usage
+
+
+def build_offline_prompt(
+    settings: dict[str, str],
+    lang: str,
+    criteria: str,
+    sentences: list[str],
+    *,
+    need_title: bool = False,
+) -> str:
+    """Build a self-contained copy-paste prompt for web-based LLMs."""
+    norm_lang = lang if lang in ("ja", "en", "ko") else "en"
+    sys_prompt = render_prompt(norm_lang, settings.get(f"prompt_{norm_lang}"))
+    payload: dict[str, Any] = {"criteria": criteria, "sentences": sentences}
+    if need_title:
+        payload["need_title"] = True
+    return f"{sys_prompt}\n\n输入数据：\n{json.dumps(payload, ensure_ascii=False, indent=2)}"
+
+
+def parse_offline_json(
+    lang: str,
+    sentences: list[str],
+    raw_json_text: str,
+    *,
+    need_title: bool = False,
+) -> tuple[list[dict[str, Any]], str | None]:
+    """Parse pasted web-LLM JSON output and merge onto local tokens."""
+    try:
+        data = _extract_json(raw_json_text)
+    except Exception as exc:
+        raise LLMError(f"JSON 解析失败：{exc}") from exc
+    if not isinstance(data, dict):
+        raise LLMError("JSON 顶层必须是对象 {\"s\": [...]}")
+    items = data.get("s")
+    if not isinstance(items, list) or len(items) != len(sentences):
+        actual = len(items) if isinstance(items, list) else 0
+        raise LLMError(f"句数不匹配：期望 {len(sentences)} 句，实际收到 {actual} 句")
+
+    norm_lang = lang if lang in ("ja", "en", "ko") else "en"
+    gen_title = str(data["title"]).strip() if need_title and data.get("title") else None
+
+    out: list[dict[str, Any]] = []
+    for orig, item in zip(sentences, items):
+        if not isinstance(item, dict):
+            item = {}
+        tr = str(item.get("tr") or "").strip()
+        notes = item.get("notes") or []
+        if not isinstance(notes, list):
+            notes = []
+        if norm_lang == "ja":
+            try:
+                _get_sudachi()
+                tk = _merge_ja_notes(orig, notes)
+            except Exception:
+                tk = _merge_space_notes(orig, notes, "ja")
+        else:
+            tk = _merge_space_notes(orig, notes, norm_lang)
+        out.append({"orig": orig, "tr": tr, "tk": tk})
+    return out, gen_title

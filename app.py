@@ -17,7 +17,15 @@ from typing import TYPE_CHECKING
 from flask import Flask, Response, jsonify, make_response, request, send_from_directory, stream_with_context
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
-from .llm import DEFAULT_PROMPTS, LLMError, detect_language, explain_grammar, lookup_token
+from .llm import (
+    DEFAULT_PROMPTS,
+    LLMError,
+    build_offline_prompt,
+    detect_language,
+    explain_grammar,
+    lookup_token,
+    parse_offline_json,
+)
 
 if TYPE_CHECKING:
     from .plugin import ReaderPlugin
@@ -309,6 +317,103 @@ def create_app(plugin: ReaderPlugin) -> Flask:
         if not ok:
             return jsonify({"error": "文章不存在"}), 404
         return jsonify({"status": "parsing"})
+
+    @app.get("/api/articles/<int:article_id>/export_prompt")
+    def export_offline_prompt(article_id: int):
+        article = db.get_article(article_id)
+        if not article:
+            return jsonify({"error": "文章不存在"}), 404
+        settings = db.get_settings()
+        flat_sents = [
+            s["orig"]
+            for para in article.get("paragraphs", [])
+            for s in para.get("sentences", [])
+        ]
+        chunk_size = 15
+        chunks = []
+        for start in range(0, len(flat_sents), chunk_size):
+            end = min(len(flat_sents), start + chunk_size)
+            batch = flat_sents[start:end]
+            label = (
+                f"全文（共 {len(flat_sents)} 句）"
+                if len(flat_sents) <= chunk_size
+                else f"第 {start + 1}-{end} 句"
+            )
+            prompt = build_offline_prompt(
+                settings,
+                article["lang"],
+                article["criteria"],
+                batch,
+                need_title=(bool(article.get("auto_title")) and start == 0),
+            )
+            chunks.append(
+                {
+                    "start": start,
+                    "end": end,
+                    "count": len(batch),
+                    "label": label,
+                    "prompt": prompt,
+                }
+            )
+        return jsonify({"total_sentences": len(flat_sents), "chunks": chunks})
+
+    @app.post("/api/articles/<int:article_id>/import_json")
+    def import_offline_json(article_id: int):
+        article = db.get_article(article_id)
+        if not article:
+            return jsonify({"error": "文章不存在"}), 404
+        data = request.get_json(silent=True) or {}
+        raw_json = (data.get("json_text") or "").strip()
+        if not raw_json:
+            return jsonify({"error": "请粘贴网页版 AI 返回的 JSON"}), 400
+
+        coords: list[tuple[int, int, str]] = []
+        for p_idx, para in enumerate(article.get("paragraphs", [])):
+            for s_idx, sent in enumerate(para.get("sentences", [])):
+                coords.append((p_idx, s_idx, sent["orig"]))
+
+        start = int(data.get("start", 0))
+        end = int(data.get("end", len(coords)))
+        if start < 0 or end > len(coords) or start >= end:
+            return jsonify({"error": "句子范围无效"}), 400
+
+        target_coords = coords[start:end]
+        target_sents = [c[2] for c in target_coords]
+        try:
+            parsed, gen_title = parse_offline_json(
+                article["lang"],
+                target_sents,
+                raw_json,
+                need_title=(bool(article.get("auto_title")) and start == 0),
+            )
+        except LLMError as exc:
+            return jsonify({"error": str(exc)}), 400
+
+        # Group back by (para_idx, sent_idx) and write via update_sentence_batch
+        grouped: dict[int, list[tuple[int, dict]]] = {}
+        for (p_idx, s_idx, _), item in zip(target_coords, parsed):
+            grouped.setdefault(p_idx, []).append((s_idx, item))
+        for p_idx, pairs in grouped.items():
+            pairs.sort(key=lambda x: x[0])
+            # Contiguous slices per paragraph
+            run_start = pairs[0][0]
+            run_items = [pairs[0][1]]
+            for s_idx, item in pairs[1:]:
+                if s_idx == run_start + len(run_items):
+                    run_items.append(item)
+                else:
+                    db.update_sentence_batch(article_id, p_idx, run_start, run_items)
+                    run_start = s_idx
+                    run_items = [item]
+            db.update_sentence_batch(article_id, p_idx, run_start, run_items)
+
+        if gen_title and article.get("auto_title"):
+            db.update_article_title(article_id, gen_title)
+        db.append_article_log(
+            article_id,
+            f"离线导入网页 AI 解析结果：第 {start + 1}-{end} 句（共 {len(parsed)} 句）",
+        )
+        return jsonify({"imported": len(parsed), "title": gen_title})
 
     @app.post("/api/articles/<int:article_id>/cancel")
     def cancel_article(article_id: int):

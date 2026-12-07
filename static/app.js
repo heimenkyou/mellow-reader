@@ -1553,6 +1553,81 @@
     }
   });
 
+  async function openOfflineAiModal() {
+    if (!state.article) return;
+    $("modal-info").classList.add("hidden");
+    $("offline-json-input").value = "";
+    $("offline-prompt-preview").value = "正在生成提示词...";
+    $("modal-offline-ai").classList.remove("hidden");
+    try {
+      const res = await api(`/api/articles/${state.article.id}/export_prompt`);
+      state.offlineChunks = res.chunks || [];
+      const sel = $("offline-chunk-select");
+      sel.innerHTML = state.offlineChunks
+        .map((c, idx) => `<option value="${idx}">${escapeHtml(c.label)}</option>`)
+        .join("");
+      sel.value = "0";
+      $("offline-prompt-preview").value = state.offlineChunks[0]?.prompt || "";
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  $("offline-chunk-select").addEventListener("change", () => {
+    const idx = Number($("offline-chunk-select").value || 0);
+    $("offline-prompt-preview").value = state.offlineChunks?.[idx]?.prompt || "";
+    $("offline-json-input").value = "";
+  });
+
+  $("btn-copy-offline-prompt").addEventListener("click", async () => {
+    const txt = $("offline-prompt-preview").value;
+    if (!txt) return;
+    try {
+      await navigator.clipboard.writeText(txt);
+      showToast("已复制完整提示词，去网页版 AI 发送即可", "success");
+    } catch (_) {
+      $("offline-prompt-preview").select();
+      showToast("已全选提示词，请手动复制", "info");
+    }
+  });
+
+  $("btn-import-offline-json").addEventListener("click", async () => {
+    if (!state.article) return;
+    const idx = Number($("offline-chunk-select").value || 0);
+    const chunk = state.offlineChunks?.[idx];
+    const jsonText = $("offline-json-input").value.trim();
+    if (!chunk || !jsonText) return showToast("请先粘贴网页版 AI 返回的 JSON", "warn");
+    await withBtnLoading($("btn-import-offline-json"), "导入中…", async () => {
+      try {
+        const res = await api(`/api/articles/${state.article.id}/import_json`, {
+          method: "POST",
+          body: JSON.stringify({
+            start: chunk.start,
+            end: chunk.end,
+            json_text: jsonText,
+          }),
+        });
+        await fetchAndRenderArticle(state.article.id, true);
+        await loadArticles();
+        showToast(`已导入 ${res.imported} 句解析结果`, "success");
+        const nextIdx = idx + 1;
+        if (nextIdx < state.offlineChunks.length) {
+          $("offline-chunk-select").value = String(nextIdx);
+          $("offline-prompt-preview").value = state.offlineChunks[nextIdx].prompt;
+          $("offline-json-input").value = "";
+          showToast(`已自动切换到下一批：${state.offlineChunks[nextIdx].label}`, "info");
+        } else {
+          $("modal-offline-ai").classList.add("hidden");
+        }
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+  });
+
+  $("btn-draft-offline").addEventListener("click", openOfflineAiModal);
+  $("btn-info-offline").addEventListener("click", openOfflineAiModal);
+
   $("btn-article-info").addEventListener("click", openInfoModal);
   $("btn-close-article").addEventListener("click", () => closeCurrentArticle(true));
   $("btn-open-logs").addEventListener("click", openInfoModal);

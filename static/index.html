@@ -89,9 +89,12 @@
           <div class="reader-hint">点词查词 · 划选查短语 · 轻触或悬停句子显示「朗读 / 语法」</div>
 
           <div id="draft-panel" class="parse-banner hidden" style="background:var(--surface);border:1px solid var(--border);color:var(--ink);">
-            <div class="parse-banner-row" style="margin-bottom:8px;">
+            <div class="parse-banner-row" style="margin-bottom:8px;gap:8px;flex-wrap:wrap;">
               <strong>文章已保存（未解析）</strong>
-              <button id="btn-start-parse" class="primary-btn" style="padding:6px 14px;font-size:13px;">开始 AI 解析</button>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button id="btn-draft-offline" class="pill-btn" style="padding:6px 12px;font-size:13px;">🌐 网页 AI 离线解析</button>
+                <button id="btn-start-parse" class="primary-btn" style="padding:6px 14px;font-size:13px;">开始 AI 解析</button>
+              </div>
             </div>
             <textarea id="draft-criteria" rows="2" style="width:100%;border:1px solid var(--border);border-radius:8px;padding:7px 9px;font-size:13px;font-family:inherit;" placeholder="本次解析的标注要求..."></textarea>
           </div>
@@ -167,7 +170,10 @@
         <textarea id="info-criteria" rows="2"></textarea>
       </div>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:14px;flex-wrap:wrap;">
-        <button id="btn-copy-raw" class="pill-btn" style="padding:7px 14px;font-size:13px;">📋 复制原文</button>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button id="btn-copy-raw" class="pill-btn" style="padding:7px 14px;font-size:13px;">📋 复制原文</button>
+          <button id="btn-info-offline" class="pill-btn" style="padding:7px 14px;font-size:13px;">🌐 网页 AI 离线解析</button>
+        </div>
         <button id="btn-info-reparse" class="primary-btn" style="padding:7px 14px;font-size:13px;">按此要求重新解析全文</button>
       </div>
       <details style="margin-bottom:14px;">
@@ -177,6 +183,36 @@
       <div class="form-group" style="margin-bottom:0;">
         <label>解析运行日志</label>
         <pre id="info-logs" class="parse-logs" style="max-height:220px;margin-top:4px;"></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- Offline Web-AI Modal (0 API cost) -->
+  <div id="modal-offline-ai" class="modal hidden">
+    <div class="modal-card" style="max-width:600px;">
+      <div class="modal-header">
+        <h3>网页 AI 离线解析（0 API 费用）</h3>
+        <button class="icon-btn modal-close" data-close="modal-offline-ai">&times;</button>
+      </div>
+      <p class="muted" style="margin:0 0 12px;font-size:13px;">复制完整提示词扔给 ChatGPT / DeepSeek / 通义千问 / Claude 网页版，再把返回的 JSON 粘回下方即可。</p>
+      <div class="form-group">
+        <label>选择批次（长文章自动按每 15 句分段，防止网页版截断）</label>
+        <select id="offline-chunk-select" style="width:100%;"></select>
+      </div>
+      <div class="form-group">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <label style="margin:0;">1. 复制本批完整提示词</label>
+          <button type="button" id="btn-copy-offline-prompt" class="pill-btn" style="padding:5px 12px;font-size:12px;">📋 复制提示词</button>
+        </div>
+        <textarea id="offline-prompt-preview" rows="5" readonly style="font-size:12px;font-family:monospace;"></textarea>
+      </div>
+      <div class="form-group" style="margin-bottom:14px;">
+        <label>2. 粘贴网页版 AI 返回的 JSON</label>
+        <textarea id="offline-json-input" rows="6" placeholder='支持带 ```json ... ``` 代码块，直接粘贴即可...' style="font-size:12px;font-family:monospace;"></textarea>
+      </div>
+      <div class="modal-footer" style="margin-top:0;">
+        <button class="pill-btn modal-close" data-close="modal-offline-ai">关闭</button>
+        <button id="btn-import-offline-json" class="primary-btn">导入本批结果</button>
       </div>
     </div>
   </div>
