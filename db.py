@@ -506,10 +506,19 @@ class Database:
                        prompt_tokens, cached_tokens, completion_tokens, cost_rmb,
                        error, created_at, updated_at
                 FROM articles
-                ORDER BY id DESC
+                ORDER BY updated_at DESC, id DESC
                 """
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def touch_article(self, article_id: int) -> str | None:
+        now = _utc_now()
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE articles SET updated_at = ? WHERE id = ?",
+                (now, article_id),
+            )
+        return now if cur.rowcount > 0 else None
 
     def get_article(self, article_id: int) -> dict[str, Any] | None:
         with self._connect() as conn:

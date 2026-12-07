@@ -418,6 +418,32 @@
     }
   }
 
+  function getTimeBucket(isoStr) {
+    if (!isoStr) return "更早";
+    const d = new Date(isoStr);
+    if (isNaN(d.getTime())) return "更早";
+    const now = new Date();
+    const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const startTarget = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const diffDays = Math.round((startToday - startTarget) / 86400000);
+    if (diffDays <= 0) return "今天";
+    if (diffDays === 1) return "昨天";
+    if (diffDays <= 7) return "7 天内";
+    if (diffDays <= 30) return "30 天内";
+    return "更早";
+  }
+
+  function formatShortTime(isoStr) {
+    if (!isoStr) return "";
+    const d = new Date(isoStr);
+    if (isNaN(d.getTime())) return "";
+    const bucket = getTimeBucket(isoStr);
+    const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    if (bucket === "今天") return `今天 ${hm}`;
+    if (bucket === "昨天") return `昨天 ${hm}`;
+    return `${d.getMonth() + 1}/${d.getDate()}`;
+  }
+
   function renderHomeArticleList() {
     const box = $("empty-state");
     if (!state.articles.length) {
@@ -428,7 +454,8 @@
       $("btn-home-import")?.addEventListener("click", () => $("btn-new-article").click());
       return;
     }
-    const cards = state.articles
+    const recent = state.articles.slice(0, 8);
+    const cards = recent
       .map((a) => {
         const statusLabel =
           a.status === "draft"
@@ -438,6 +465,7 @@
             : a.status === "partial"
             ? "部分失败"
             : "已就绪";
+        const timeStr = formatShortTime(a.updated_at || a.created_at);
         const costStr = a.cost_rmb > 0 ? `¥${Number(a.cost_rmb).toFixed(4)}` : "";
         return `
           <div class="home-article-card" data-id="${a.id}">
@@ -445,6 +473,7 @@
             <div class="home-article-meta">
               <span class="badge ${a.lang}">${langLabel(a.lang)}</span>
               <span>${statusLabel}</span>
+              ${timeStr ? `<span>${timeStr}</span>` : ""}
               ${costStr ? `<span>${costStr}</span>` : ""}
             </div>
           </div>
@@ -453,7 +482,10 @@
       .join("");
     box.innerHTML = `
       <div class="home-list-head">
-        <h2 style="margin:0;font-size:18px;">选择文章开始阅读</h2>
+        <div>
+          <h2 style="margin:0;font-size:18px;">近期阅读</h2>
+          <div class="muted" style="font-size:12px;margin-top:2px;">共 ${state.articles.length} 篇文章，按最近交互时间排序</div>
+        </div>
         <button id="btn-home-import" class="primary-btn" style="padding:7px 14px;font-size:13px;">+ 导入</button>
       </div>
       <div class="home-article-grid">${cards}</div>
@@ -478,33 +510,46 @@
       list.innerHTML = `<div class="muted" style="padding:20px 8px;text-align:center;">暂无文章，点击上方「+ 导入」</div>`;
       return;
     }
-    list.innerHTML = state.articles
-      .map((a) => {
-        const active = state.article && state.article.id === a.id ? "active" : "";
-        const statusLabel =
-          a.status === "draft"
-            ? "未解析"
-            : a.status === "parsing"
-            ? `${a.done_paras}/${a.total_paras}段`
-            : a.status === "partial"
-            ? `部分失败`
-            : "已就绪";
-        const costStr = a.cost_rmb > 0 ? `¥${Number(a.cost_rmb).toFixed(4)}` : "";
-        return `
-          <div class="side-item ${active}" data-id="${a.id}">
-            <div style="min-width:0;flex:1;">
-              <div class="side-item-title">${escapeHtml(a.title)}</div>
-              <div class="side-item-meta">
-                <span class="badge ${a.lang}">${langLabel(a.lang)}</span>
-                <span>${statusLabel}</span>
-                ${costStr ? `<span>${costStr}</span>` : ""}
-              </div>
+    const groups = new Map();
+    ["今天", "昨天", "7 天内", "30 天内", "更早"].forEach((g) => groups.set(g, []));
+    state.articles.forEach((a) => {
+      const b = getTimeBucket(a.updated_at || a.created_at);
+      groups.get(b).push(a);
+    });
+
+    const renderSideItem = (a) => {
+      const active = state.article && state.article.id === a.id ? "active" : "";
+      const statusLabel =
+        a.status === "draft"
+          ? "未解析"
+          : a.status === "parsing"
+          ? `${a.done_paras}/${a.total_paras}段`
+          : a.status === "partial"
+          ? `部分失败`
+          : "已就绪";
+      const costStr = a.cost_rmb > 0 ? `¥${Number(a.cost_rmb).toFixed(4)}` : "";
+      return `
+        <div class="side-item ${active}" data-id="${a.id}">
+          <div style="min-width:0;flex:1;">
+            <div class="side-item-title">${escapeHtml(a.title)}</div>
+            <div class="side-item-meta">
+              <span class="badge ${a.lang}">${langLabel(a.lang)}</span>
+              <span>${statusLabel}</span>
+              ${costStr ? `<span>${costStr}</span>` : ""}
             </div>
-            <button class="side-del" data-id="${a.id}" title="删除">&times;</button>
           </div>
-        `;
-      })
-      .join("");
+          <button class="side-del" data-id="${a.id}" title="删除">&times;</button>
+        </div>
+      `;
+    };
+
+    let html = "";
+    groups.forEach((items, label) => {
+      if (!items.length) return;
+      html += `<div class="side-group-label">${label}</div>`;
+      html += items.map(renderSideItem).join("");
+    });
+    list.innerHTML = html;
 
     list.querySelectorAll(".side-item").forEach((el) => {
       el.addEventListener("click", (e) => {
@@ -522,15 +567,25 @@
         await api(`/api/articles/${delId}`, { method: "DELETE" });
         showToast("已删除文章", "success");
         if (state.article && state.article.id === delId) {
-          state.article = null;
-          $("reader-area").classList.add("hidden");
-          $("empty-state").classList.remove("hidden");
-          $("reader-controls").style.display = "none";
-          $("top-title").textContent = "选择或导入文章";
+          closeCurrentArticle(false);
         }
         loadArticles();
       });
     });
+  }
+
+  function closeCurrentArticle(refresh = true) {
+    if (state.tts.active) stopReadAll();
+    if (state.pollTimer) {
+      clearInterval(state.pollTimer);
+      state.pollTimer = null;
+    }
+    state.article = null;
+    $("reader-area").classList.add("hidden");
+    $("empty-state").classList.remove("hidden");
+    $("reader-controls").style.display = "none";
+    $("top-title").textContent = "选择或导入文章";
+    if (refresh) loadArticles();
   }
 
   // ---------- Reader ----------
@@ -543,6 +598,7 @@
       clearInterval(state.pollTimer);
       state.pollTimer = null;
     }
+    await api(`/api/articles/${id}/touch`, { method: "POST" }).catch(() => {});
     await fetchAndRenderArticle(id);
     loadArticles();
     if (state.article && state.article.status === "parsing") {
@@ -945,6 +1001,7 @@
       const selMeta = { payload, mode: res.mode, parent_t: res.parent_t };
       renderTokenCard(res.token, res.sentence, loc, selMeta);
       fetchAndRenderArticle(state.article.id, true);
+      loadArticles();
     } catch (err) {
       showSheet(`<div class="auth-err">${escapeHtml(err.message)}</div>`);
     }
@@ -1050,6 +1107,7 @@
     });
     article.paragraphs[loc.p].sentences[loc.s].tk[loc.t] = res.token;
     fetchAndRenderArticle(article.id, true);
+    loadArticles();
     renderTokenCard(res.token, sentenceOrig, loc, selMeta);
     return res.token;
   }
@@ -1496,6 +1554,7 @@
   });
 
   $("btn-article-info").addEventListener("click", openInfoModal);
+  $("btn-close-article").addEventListener("click", () => closeCurrentArticle(true));
   $("btn-open-logs").addEventListener("click", openInfoModal);
 
   $("btn-cancel-parse").addEventListener("click", async () => {
@@ -1625,6 +1684,41 @@
 
   $("btn-toggle-lang").addEventListener("click", () => {
     $("import-lang-wrap").classList.toggle("hidden");
+  });
+
+  $("btn-batch-files").addEventListener("click", () => {
+    $("inp-batch-files").value = "";
+    $("inp-batch-files").click();
+  });
+
+  $("inp-batch-files").addEventListener("change", async (e) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    const btn = $("btn-batch-files");
+    await withBtnLoading(btn, `导入 ${files.length} 个文件中…`, async () => {
+      try {
+        const items = [];
+        for (const f of files.slice(0, 50)) {
+          const text = (await f.text()).trim();
+          if (!text) continue;
+          const title = f.name.replace(/\.(txt|md|markdown)$/i, "").trim();
+          items.push({ title, text, lang: state.importLang });
+        }
+        if (!items.length) return showToast("所选文件中没有有效文本", "warn");
+        const res = await api("/api/articles/batch", {
+          method: "POST",
+          body: JSON.stringify({
+            items,
+            criteria: $("inp-criteria").value.trim(),
+          }),
+        });
+        $("modal-import").classList.add("hidden");
+        await loadArticles();
+        showToast(`已批量导入 ${res.count} 篇草稿`, "success");
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
   });
 
   $("btn-paste-clip").addEventListener("click", async () => {

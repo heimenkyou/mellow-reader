@@ -186,16 +186,14 @@ def create_app(plugin: ReaderPlugin) -> Flask:
             {"articles": db.list_articles(), "total_usage": db.get_total_usage()}
         )
 
-    @app.post("/api/articles")
-    def create_article():
-        data = request.get_json(silent=True) or {}
-        text = (data.get("text") or "").strip()
-        if not text:
-            return jsonify({"error": "文章内容不能为空"}), 400
-        lang = data.get("lang") or "auto"
+    def _create_single_draft(
+        text: str,
+        raw_title: str = "",
+        lang: str = "auto",
+        criteria_override: str = "",
+    ) -> dict:
         if lang == "auto" or lang not in ("ja", "en", "ko"):
             lang = detect_language(text)
-        raw_title = (data.get("title") or "").strip()
         auto_title = not bool(raw_title)
         if raw_title:
             title = raw_title
@@ -203,9 +201,8 @@ def create_app(plugin: ReaderPlugin) -> Flask:
             first_line = text.splitlines()[0].strip()
             title = first_line[:24] + ("..." if len(first_line) > 24 else "")
         settings = db.get_settings()
-        criteria_key = f"{lang}_criteria"
-        default_criteria = settings.get(criteria_key, "")
-        criteria = (data.get("criteria") or "").strip() or default_criteria
+        default_criteria = settings.get(f"{lang}_criteria", "")
+        criteria = criteria_override or default_criteria
         article_id = plugin.create_draft_article(
             title=title,
             lang=lang,
@@ -213,7 +210,53 @@ def create_app(plugin: ReaderPlugin) -> Flask:
             raw_text=text,
             auto_title=auto_title,
         )
-        return jsonify({"id": article_id, "lang": lang}), 201
+        return {"id": article_id, "title": title, "lang": lang, "status": "draft"}
+
+    @app.post("/api/articles")
+    def create_article():
+        data = request.get_json(silent=True) or {}
+        text = (data.get("text") or "").strip()
+        if not text:
+            return jsonify({"error": "文章内容不能为空"}), 400
+        created = _create_single_draft(
+            text,
+            raw_title=(data.get("title") or "").strip(),
+            lang=data.get("lang") or "auto",
+            criteria_override=(data.get("criteria") or "").strip(),
+        )
+        return jsonify(created), 201
+
+    @app.post("/api/articles/batch")
+    def batch_create_articles():
+        data = request.get_json(silent=True) or {}
+        items = data.get("items") or []
+        if not isinstance(items, list) or not items:
+            return jsonify({"error": "请提供要批量导入的文章列表"}), 400
+        created = []
+        for item in items[:50]:
+            if not isinstance(item, dict):
+                continue
+            text = (item.get("text") or "").strip()
+            if not text:
+                continue
+            created.append(
+                _create_single_draft(
+                    text,
+                    raw_title=(item.get("title") or "").strip(),
+                    lang=item.get("lang") or "auto",
+                    criteria_override=(data.get("criteria") or "").strip(),
+                )
+            )
+        if not created:
+            return jsonify({"error": "没有有效的文章内容"}), 400
+        return jsonify({"created": created, "count": len(created)}), 201
+
+    @app.post("/api/articles/<int:article_id>/touch")
+    def touch_article_route(article_id: int):
+        ts = db.touch_article(article_id)
+        if not ts:
+            return jsonify({"error": "文章不存在"}), 404
+        return jsonify({"updated_at": ts})
 
     @app.post("/api/articles/<int:article_id>/parse")
     def parse_article(article_id: int):
@@ -384,6 +427,7 @@ def create_app(plugin: ReaderPlugin) -> Flask:
             return jsonify({"error": "句子位置无效"}), 400
 
         if sent.get("grammar") and not force:
+            db.touch_article(article_id)
             return jsonify({"grammar": sent["grammar"], "cached": True})
 
         try:
