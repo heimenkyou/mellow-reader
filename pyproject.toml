@@ -1,10 +1,12 @@
 [project]
-name = "villula-reader"
+name = "mellow-reader"
 version = "0.1.0"
-description = "AI-assisted foreign language reading plugin for Villula"
+description = "Mellow Reader - AI-assisted foreign language reading assistant"
+license = { text = "AGPL-3.0-or-later" }
 requires-python = ">=3.11"
 dependencies = [
     "Flask>=3.1,<4",
+    "waitress>=3.0",
     "sudachipy>=0.6",
     "sudachidict-core",
     "edge-tts>=7.0",

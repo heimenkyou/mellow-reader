@@ -1,11 +1,11 @@
-# Yomu Reader
+# Mellow Reader
 
-AI 预处理沉浸式外语阅读器，支持**日语、英语、韩语**，提供 PC 与移动端（PWA）一致的干净阅读体验。既可独立运行，也可作为插件挂载到 [Villula](https://github.com/heimenkyou/villula) 中使用。
+AI 预处理沉浸式外语阅读器，支持**日语、英语、韩语**，提供 PC 与移动端（PWA）一致的温润纸张阅读体验。既可独立运行，也可作为插件挂载到 [Villula](https://github.com/heimenkyou/villula) 中使用。
 
 ## 为什么做这个工具
 
 传统划词词典不看上下文且查词有延迟；直接让对话 AI 标注生词又会把括号解释塞满正文、打断阅读。  
-Yomu 将「AI 语境分析」与「阅读排版」分离：**导入文章后由后台并发预处理，正文保持原汁原味的干净排版**，点击任意生词即可 0ms 弹出 AI 预先生成的释义、读音、声调核与原型。
+Mellow 将「AI 语境分析」与「阅读排版」分离：**导入文章后由后台并发预处理，正文保持原汁原味的干净排版**，点击任意生词即可 0ms 弹出 AI 预先生成的释义、读音、声调核与原型。
 
 ## 核心特性
 
@@ -112,3 +112,7 @@ uv run villula run
         ├── sheets.js    # 查词/短语/语法解析底部浮层
         └── modals.js    # 导入、批量/书籍预览、离线 AI、生词本与设置弹窗
 ```
+
+## 开源协议
+
+本项目基于 [GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE) 开源。

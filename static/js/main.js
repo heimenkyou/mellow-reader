@@ -21,7 +21,7 @@ function showAuthGate() {
     $("auth-desc").textContent = "请设置管理员账号与密码（至少 4 位），也可直接游客登录体验";
     $("btn-auth-submit").textContent = "创建账号并进入";
   } else {
-    $("auth-title").textContent = "登录 Yomu 阅读器";
+    $("auth-title").textContent = "登录 Mellow 阅读器";
     $("auth-desc").textContent = "使用账号登录，或直接以游客身份浏览已导入的文章";
     $("btn-auth-submit").textContent = "账号登录";
   }
