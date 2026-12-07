@@ -83,6 +83,9 @@ class Database:
                     cost_rmb REAL NOT NULL DEFAULT 0.0,
                     logs_json TEXT NOT NULL DEFAULT '[]',
                     error TEXT,
+                    book_id TEXT NOT NULL DEFAULT '',
+                    book_title TEXT NOT NULL DEFAULT '',
+                    chapter_idx INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
@@ -122,6 +125,9 @@ class Database:
                 "cached_tokens": "ALTER TABLE articles ADD COLUMN cached_tokens INTEGER NOT NULL DEFAULT 0",
                 "completion_tokens": "ALTER TABLE articles ADD COLUMN completion_tokens INTEGER NOT NULL DEFAULT 0",
                 "cost_rmb": "ALTER TABLE articles ADD COLUMN cost_rmb REAL NOT NULL DEFAULT 0.0",
+                "book_id": "ALTER TABLE articles ADD COLUMN book_id TEXT NOT NULL DEFAULT ''",
+                "book_title": "ALTER TABLE articles ADD COLUMN book_title TEXT NOT NULL DEFAULT ''",
+                "chapter_idx": "ALTER TABLE articles ADD COLUMN chapter_idx INTEGER NOT NULL DEFAULT 0",
             }
             for col, ddl in migrations.items():
                 if col not in cols:
@@ -283,14 +289,17 @@ class Database:
         paragraphs: list[dict[str, Any]],
         initial_status: str = "draft",
         auto_title: bool = False,
+        book_id: str = "",
+        book_title: str = "",
+        chapter_idx: int = 0,
     ) -> int:
         now = _utc_now()
         with self._lock, self._connect() as conn:
             cur = conn.execute(
                 """
                 INSERT INTO articles
-                (title, lang, criteria, raw_text, paragraphs_json, status, total_paras, done_paras, auto_title, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+                (title, lang, criteria, raw_text, paragraphs_json, status, total_paras, done_paras, auto_title, book_id, book_title, chapter_idx, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     title,
@@ -301,6 +310,9 @@ class Database:
                     initial_status,
                     len(paragraphs),
                     1 if auto_title else 0,
+                    book_id,
+                    book_title,
+                    int(chapter_idx or 0),
                     now,
                     now,
                 ),
@@ -504,7 +516,7 @@ class Database:
                 """
                 SELECT id, title, lang, status, total_paras, done_paras,
                        prompt_tokens, cached_tokens, completion_tokens, cost_rmb,
-                       error, created_at, updated_at
+                       error, book_id, book_title, chapter_idx, created_at, updated_at
                 FROM articles
                 ORDER BY updated_at DESC, id DESC
                 """
@@ -554,6 +566,14 @@ class Database:
         with self._lock, self._connect() as conn:
             cur = conn.execute("DELETE FROM articles WHERE id = ?", (article_id,))
             return cur.rowcount > 0
+
+    def delete_book(self, book_id: str) -> int:
+        clean = (book_id or "").strip()
+        if not clean:
+            return 0
+        with self._lock, self._connect() as conn:
+            cur = conn.execute("DELETE FROM articles WHERE book_id = ?", (clean,))
+            return int(cur.rowcount or 0)
 
     def update_paragraph(
         self, article_id: int, para_idx: int, para_data: dict[str, Any]

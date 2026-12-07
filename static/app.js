@@ -11,6 +11,13 @@
     showTrans: localStorage.getItem("yomu_trans") !== "off",
     pollTimer: null,
     importLang: "auto",
+    expandedBooks: new Set(),
+    bookImport: {
+      file: null,
+      splitMode: "auto",
+      chunkChars: 2500,
+      preview: null,
+    },
     activeTokenEl: null,
     selPayload: null,
     tts: {
@@ -467,11 +474,13 @@
             : "已就绪";
         const timeStr = formatShortTime(a.updated_at || a.created_at);
         const costStr = a.cost_rmb > 0 ? `¥${Number(a.cost_rmb).toFixed(4)}` : "";
+        const bookTag = a.book_title ? `<span>📚 ${escapeHtml(a.book_title)}</span>` : "";
         return `
           <div class="home-article-card" data-id="${a.id}">
             <div class="home-article-title">${escapeHtml(a.title)}</div>
             <div class="home-article-meta">
               <span class="badge ${a.lang}">${langLabel(a.lang)}</span>
+              ${bookTag}
               <span>${statusLabel}</span>
               ${timeStr ? `<span>${timeStr}</span>` : ""}
               ${costStr ? `<span>${costStr}</span>` : ""}
@@ -510,9 +519,31 @@
       list.innerHTML = `<div class="muted" style="padding:20px 8px;text-align:center;">暂无文章，点击上方「+ 导入」</div>`;
       return;
     }
+    if (state.article && state.article.book_id) {
+      state.expandedBooks.add(state.article.book_id);
+    }
+
+    const bookMap = new Map();
+    const standalone = [];
+    state.articles.forEach((a) => {
+      if (a.book_id) {
+        if (!bookMap.has(a.book_id)) {
+          bookMap.set(a.book_id, {
+            book_id: a.book_id,
+            book_title: a.book_title || "未命名书籍",
+            lang: a.lang,
+            chapters: [],
+          });
+        }
+        bookMap.get(a.book_id).chapters.push(a);
+      } else {
+        standalone.push(a);
+      }
+    });
+
     const groups = new Map();
     ["今天", "昨天", "7 天内", "30 天内", "更早"].forEach((g) => groups.set(g, []));
-    state.articles.forEach((a) => {
+    standalone.forEach((a) => {
       const b = getTimeBucket(a.updated_at || a.created_at);
       groups.get(b).push(a);
     });
@@ -544,12 +575,76 @@
     };
 
     let html = "";
+    if (bookMap.size) {
+      html += `<div class="side-group-label">📚 书籍</div>`;
+      bookMap.forEach((bk) => {
+        bk.chapters.sort((x, y) => (x.chapter_idx || 0) - (y.chapter_idx || 0) || x.id - y.id);
+        const expanded = state.expandedBooks.has(bk.book_id);
+        const readyCount = bk.chapters.filter((c) => c.status === "ready").length;
+        const totalCost = bk.chapters.reduce((acc, c) => acc + Number(c.cost_rmb || 0), 0);
+        const costBadge = totalCost > 0 ? ` · ¥${totalCost.toFixed(4)}` : "";
+        html += `
+          <div class="side-book-group" data-book-id="${escapeHtml(bk.book_id)}">
+            <div class="side-book-header" data-book-id="${escapeHtml(bk.book_id)}">
+              <div style="min-width:0;flex:1;">
+                <div class="side-book-title">${expanded ? "▾" : "▸"} ${escapeHtml(bk.book_title)}</div>
+                <div class="side-book-sub">
+                  <span class="badge ${bk.lang}">${langLabel(bk.lang)}</span>
+                  ${readyCount}/${bk.chapters.length} 章已解析${costBadge}
+                </div>
+              </div>
+              <button class="side-del side-book-del" data-book-id="${escapeHtml(bk.book_id)}" title="删除整本书">&times;</button>
+            </div>
+            <div class="side-book-chapters ${expanded ? "" : "hidden"}">
+              ${bk.chapters.map(renderSideItem).join("")}
+            </div>
+          </div>
+        `;
+      });
+    }
+
     groups.forEach((items, label) => {
       if (!items.length) return;
       html += `<div class="side-group-label">${label}</div>`;
       html += items.map(renderSideItem).join("");
     });
     list.innerHTML = html;
+
+    list.querySelectorAll(".side-book-header").forEach((hdr) => {
+      hdr.addEventListener("click", (e) => {
+        if (e.target.closest(".side-book-del")) return;
+        const bid = hdr.dataset.bookId;
+        if (state.expandedBooks.has(bid)) {
+          state.expandedBooks.delete(bid);
+        } else {
+          state.expandedBooks.add(bid);
+        }
+        const box = hdr.parentElement?.querySelector(".side-book-chapters");
+        const titleEl = hdr.querySelector(".side-book-title");
+        if (box) box.classList.toggle("hidden", !state.expandedBooks.has(bid));
+        if (titleEl) {
+          const txt = titleEl.textContent.replace(/^[▸▾]\s*/, "");
+          titleEl.textContent = `${state.expandedBooks.has(bid) ? "▾" : "▸"} ${txt}`;
+        }
+      });
+    });
+
+    list.querySelectorAll(".side-book-del").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const bid = btn.dataset.bookId;
+        const bk = bookMap.get(bid);
+        const name = bk ? bk.book_title : "该书籍";
+        if (!(await confirmDialog("删除整本书", `确定永久删除《${name}》及其全部 ${bk ? bk.chapters.length : ""} 个章节吗？`, { confirmText: "删除整本书", danger: true }))) return;
+        await api(`/api/books/${encodeURIComponent(bid)}`, { method: "DELETE" });
+        state.expandedBooks.delete(bid);
+        showToast("已删除整本书籍", "success");
+        if (state.article && state.article.book_id === bid) {
+          closeCurrentArticle(false);
+        }
+        loadArticles();
+      });
+    });
 
     list.querySelectorAll(".side-item").forEach((el) => {
       el.addEventListener("click", (e) => {
@@ -1767,7 +1862,7 @@
     $("import-advanced").open = false;
     $("import-lang-wrap").classList.add("hidden");
     state.importLang = "auto";
-    document.querySelectorAll(".seg-btn").forEach((b) => {
+    document.querySelectorAll("#import-lang-wrap .seg-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.lang === "auto");
     });
     updateImportHint();
@@ -1831,12 +1926,142 @@
     }
   });
 
-  document.querySelectorAll(".seg-btn").forEach((btn) => {
+  document.querySelectorAll("#import-lang-wrap .seg-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
-      document.querySelectorAll(".seg-btn").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll("#import-lang-wrap .seg-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       state.importLang = btn.dataset.lang;
       updateImportHint();
+    });
+  });
+
+  // ---------- Book (PDF / EPUB) Import ----------
+
+  async function previewBookFile() {
+    const file = state.bookImport.file;
+    if (!file) return;
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("split_mode", state.bookImport.splitMode);
+    fd.append("chunk_chars", String(state.bookImport.chunkChars));
+    const resp = await fetch("/api/books/preview", { method: "POST", body: fd });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.error || `书籍识别失败 (${resp.status})`);
+    state.bookImport.preview = data;
+    renderBookPreviewModal();
+  }
+
+  function renderBookPreviewModal() {
+    const p = state.bookImport.preview;
+    if (!p) return;
+    $("book-title-input").value = p.book_title || "";
+    const tocTip = p.has_toc ? "检测到目录书签" : "无目录书签，已按字数切分";
+    const modeLabel = p.split_mode_used === "toc" ? "按目录拆章" : `按字数切分 (约 ${state.bookImport.chunkChars} 字/章)`;
+    $("book-meta-hint").textContent = `${langLabel(p.lang)} · 共 ${p.total_pages} 页 · ${tocTip} · 当前：${modeLabel}`;
+    document.querySelectorAll(".book-split-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.mode === (p.split_mode_used === "toc" ? "auto" : "chars"));
+    });
+    $("book-chunk-size").classList.toggle("hidden", p.split_mode_used === "toc");
+    $("book-chapters-count").textContent = `已识别 ${p.chapters.length} 个部分（可勾选要导入的章节）`;
+    const list = $("book-chapter-list");
+    list.innerHTML = p.chapters
+      .map(
+        (ch) => `
+          <label class="book-ch-row">
+            <input type="checkbox" class="book-ch-check" value="${ch.chapter_idx}" checked />
+            <span class="book-ch-title" title="${escapeHtml(ch.title)}">${ch.chapter_idx}. ${escapeHtml(ch.title)}</span>
+            <span class="book-ch-meta">${ch.page_range ? `p.${ch.page_range} · ` : ""}${ch.char_count.toLocaleString()} 字</span>
+          </label>
+        `
+      )
+      .join("");
+  }
+
+  $("btn-book-file").addEventListener("click", () => {
+    $("inp-book-file").value = "";
+    $("inp-book-file").click();
+  });
+
+  $("inp-book-file").addEventListener("change", async (e) => {
+    const file = (e.target.files || [])[0];
+    if (!file) return;
+    state.bookImport.file = file;
+    state.bookImport.splitMode = "auto";
+    state.bookImport.chunkChars = Number($("book-chunk-size").value || 2500);
+    $("book-criteria").value = "";
+    const btn = $("btn-book-file");
+    await withBtnLoading(btn, "识别书籍中…", async () => {
+      try {
+        await previewBookFile();
+        $("modal-import").classList.add("hidden");
+        $("modal-book-import").classList.remove("hidden");
+      } catch (err) {
+        showToast(err.message, "error", 4000);
+      }
+    });
+  });
+
+  document.querySelectorAll(".book-split-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const mode = btn.dataset.mode;
+      if (mode === "auto" && state.bookImport.preview && !state.bookImport.preview.has_toc) {
+        return showToast("该书未包含目录书签，只能按字数切分", "warn");
+      }
+      state.bookImport.splitMode = mode;
+      try {
+        await previewBookFile();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+  });
+
+  $("book-chunk-size").addEventListener("change", async (e) => {
+    state.bookImport.chunkChars = Number(e.target.value || 2500);
+    state.bookImport.splitMode = "chars";
+    try {
+      await previewBookFile();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+
+  $("btn-book-sel-all").addEventListener("click", () => {
+    document.querySelectorAll(".book-ch-check").forEach((c) => { c.checked = true; });
+  });
+  $("btn-book-sel-none").addEventListener("click", () => {
+    document.querySelectorAll(".book-ch-check").forEach((c) => { c.checked = false; });
+  });
+
+  $("btn-confirm-book-import").addEventListener("click", async () => {
+    const file = state.bookImport.file;
+    if (!file) return;
+    const selected = Array.from(document.querySelectorAll(".book-ch-check:checked")).map((c) => Number(c.value));
+    if (!selected.length) return showToast("请至少勾选一个章节", "warn");
+    const btn = $("btn-confirm-book-import");
+    await withBtnLoading(btn, `导入 ${selected.length} 章中…`, async () => {
+      try {
+        const fd = new FormData();
+        fd.append("file", file);
+        fd.append("book_title", $("book-title-input").value.trim());
+        fd.append("split_mode", state.bookImport.splitMode);
+        fd.append("chunk_chars", String(state.bookImport.chunkChars));
+        fd.append("lang", state.importLang || "auto");
+        fd.append("criteria", $("book-criteria").value.trim());
+        fd.append("selected_chapters", JSON.stringify(selected));
+        const resp = await fetch("/api/books/import", { method: "POST", body: fd });
+        const res = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(res.error || `导入失败 (${resp.status})`);
+        state.expandedBooks.add(res.book_id);
+        $("modal-book-import").classList.add("hidden");
+        await loadArticles();
+        showToast(`《${res.book_title}》已拆分为 ${res.count} 个草稿章节`, "success");
+        if (res.created && res.created.length) {
+          openArticle(res.created[0].id);
+        }
+      } catch (err) {
+        showToast(err.message, "error");
+      }
     });
   });
 

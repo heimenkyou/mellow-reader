@@ -90,6 +90,9 @@ class ReaderPlugin:
         criteria: str,
         raw_text: str,
         auto_title: bool = False,
+        book_id: str = "",
+        book_title: str = "",
+        chapter_idx: int = 0,
     ) -> int:
         para_sentences = split_paragraphs_and_sentences(raw_text, lang)
         init_paragraphs = [
@@ -109,6 +112,9 @@ class ReaderPlugin:
             paragraphs=init_paragraphs,
             initial_status="draft",
             auto_title=auto_title,
+            book_id=book_id,
+            book_title=book_title,
+            chapter_idx=chapter_idx,
         )
         self.context.logger.info(
             "保存草稿 article=%s lang=%s paras=%s sents=%s",

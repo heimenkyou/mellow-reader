@@ -207,6 +207,89 @@ body {
 .side-item:hover .side-del { opacity: 1; }
 .side-del:hover { color: var(--danger); background: rgba(184, 74, 57, 0.1); }
 
+/* Collapsible Book Group in Sidebar */
+.side-book-group {
+  margin-bottom: 4px;
+  border-radius: 10px;
+}
+.side-book-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+  user-select: none;
+  background: rgba(255, 255, 255, 0.45);
+  border: 1px solid var(--border);
+}
+.side-book-header:hover {
+  background: rgba(255, 255, 255, 0.78);
+}
+.side-book-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.side-book-sub {
+  font-size: 11px;
+  color: var(--ink-muted);
+  margin-top: 2px;
+}
+.side-book-chapters {
+  padding-left: 10px;
+  margin-top: 4px;
+  border-left: 2px solid var(--border);
+  margin-left: 10px;
+}
+.side-book-header:hover .side-del { opacity: 1; }
+
+/* Book Chapter Preview List */
+.book-chapter-list {
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.book-ch-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  font-size: 13px;
+}
+.book-ch-row input[type="checkbox"] {
+  width: auto;
+  margin: 0;
+  flex-shrink: 0;
+}
+.book-ch-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.book-ch-meta {
+  font-size: 11px;
+  color: var(--ink-muted);
+  flex-shrink: 0;
+}
+
 .main-col {
   flex: 1;
   min-width: 0;

@@ -246,9 +246,11 @@
       <div class="form-group" style="margin-bottom:8px;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:6px;flex-wrap:wrap;">
           <label style="margin:0;">正文内容</label>
-          <div style="display:flex;gap:6px;">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" id="btn-book-file" class="small-btn">📚 导入书籍(.pdf/.epub)</button>
             <button type="button" id="btn-batch-files" class="small-btn">📁 批量导入(.txt/.md)</button>
             <button type="button" id="btn-paste-clip" class="small-btn">📋 剪贴板粘贴</button>
+            <input id="inp-book-file" type="file" accept=".pdf,.epub,application/pdf,application/epub+zip" class="hidden" />
             <input id="inp-batch-files" type="file" multiple accept=".txt,.md,text/plain,text/markdown" class="hidden" />
           </div>
         </div>
@@ -283,6 +285,53 @@
         <button class="pill-btn modal-close" data-close="modal-import">取消</button>
         <button id="btn-submit-draft" class="pill-btn">仅保存草稿</button>
         <button id="btn-submit-article" class="primary-btn">开始解析并阅读</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Book Import Preview Modal -->
+  <div id="modal-book-import" class="modal hidden">
+    <div class="modal-card" style="max-width:600px;">
+      <div class="modal-header">
+        <h3>导入书籍并拆分为章节草稿</h3>
+        <button class="icon-btn modal-close" data-close="modal-book-import">&times;</button>
+      </div>
+      <div class="form-group" style="margin-bottom:10px;">
+        <label>书名</label>
+        <input id="book-title-input" type="text" placeholder="书名..." />
+        <div id="book-meta-hint" class="muted" style="font-size:12px;margin-top:4px;"></div>
+      </div>
+      <div class="form-group" style="margin-bottom:10px;">
+        <label>拆分方式（导入后仅存为草稿，0 费用；读到哪章再解析哪章）</label>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <div class="seg-group" id="book-split-group" style="flex:1;min-width:200px;">
+            <button type="button" class="seg-btn book-split-btn active" data-mode="auto">按目录拆章</button>
+            <button type="button" class="seg-btn book-split-btn" data-mode="chars">按字数切分</button>
+          </div>
+          <select id="book-chunk-size" class="hidden" style="width:auto;min-width:120px;">
+            <option value="1500">约 1500 字/章</option>
+            <option value="2500" selected>约 2500 字/章</option>
+            <option value="5000">约 5000 字/章</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group" style="margin-bottom:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <label id="book-chapters-count" style="margin:0;">章节预览</label>
+          <div style="display:flex;gap:6px;">
+            <button type="button" id="btn-book-sel-all" class="small-btn">全选</button>
+            <button type="button" id="btn-book-sel-none" class="small-btn">全不选</button>
+          </div>
+        </div>
+        <div id="book-chapter-list" class="book-chapter-list"></div>
+      </div>
+      <details style="margin-bottom:14px;">
+        <summary style="cursor:pointer;font-size:13px;color:var(--ink-muted);user-select:none;">标注要求（可选，留空使用对应语言默认设置）</summary>
+        <textarea id="book-criteria" rows="2" style="margin-top:8px;" placeholder="自定义本次书籍各章的 AI 标注门槛..."></textarea>
+      </details>
+      <div class="modal-footer" style="margin-top:0;">
+        <button class="pill-btn modal-close" data-close="modal-book-import">取消</button>
+        <button id="btn-confirm-book-import" class="primary-btn">导入选中章节为草稿</button>
       </div>
     </div>
   </div>

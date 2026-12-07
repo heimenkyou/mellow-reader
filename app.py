@@ -6,17 +6,20 @@ import asyncio
 import csv
 import hashlib
 import io
+import json
 import os
 import queue
 import threading
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from flask import Flask, Response, jsonify, make_response, request, send_from_directory, stream_with_context
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
+from .book_import import extract_book_chapters
 from .llm import (
     DEFAULT_PROMPTS,
     LLMError,
@@ -199,6 +202,9 @@ def create_app(plugin: ReaderPlugin) -> Flask:
         raw_title: str = "",
         lang: str = "auto",
         criteria_override: str = "",
+        book_id: str = "",
+        book_title: str = "",
+        chapter_idx: int = 0,
     ) -> dict:
         if lang == "auto" or lang not in ("ja", "en", "ko"):
             lang = detect_language(text)
@@ -217,6 +223,9 @@ def create_app(plugin: ReaderPlugin) -> Flask:
             criteria=criteria,
             raw_text=text,
             auto_title=auto_title,
+            book_id=book_id,
+            book_title=book_title,
+            chapter_idx=chapter_idx,
         )
         return {"id": article_id, "title": title, "lang": lang, "status": "draft"}
 
@@ -258,6 +267,123 @@ def create_app(plugin: ReaderPlugin) -> Flask:
         if not created:
             return jsonify({"error": "没有有效的文章内容"}), 400
         return jsonify({"created": created, "count": len(created)}), 201
+
+    def _read_uploaded_book():
+        f = request.files.get("file")
+        if not f or not f.filename:
+            return None, None, (jsonify({"error": "请上传 .pdf 或 .epub 文件"}), 400)
+        raw = f.read()
+        if not raw:
+            return None, None, (jsonify({"error": "上传的文件为空"}), 400)
+        if len(raw) > 50 * 1024 * 1024:
+            return None, None, (jsonify({"error": "文件过大（最大支持 50MB）"}), 400)
+        return raw, f.filename, None
+
+    @app.post("/api/books/preview")
+    def preview_book():
+        raw, filename, err = _read_uploaded_book()
+        if err:
+            return err
+        split_mode = (request.form.get("split_mode") or "auto").strip()
+        chunk_chars = int(request.form.get("chunk_chars") or 2500)
+        try:
+            info = extract_book_chapters(
+                raw, filename, split_mode=split_mode, chunk_chars=chunk_chars
+            )
+        except (ValueError, RuntimeError) as exc:
+            return jsonify({"error": str(exc)}), 400
+        except Exception as exc:
+            return jsonify({"error": f"解析书籍失败：{exc}"}), 400
+
+        chapters_meta = [
+            {
+                "chapter_idx": ch["chapter_idx"],
+                "title": ch["title"],
+                "char_count": ch["char_count"],
+                "page_range": ch["page_range"],
+                "preview": ch["text"][:100].replace("\n", " "),
+            }
+            for ch in info["chapters"]
+        ]
+        return jsonify(
+            {
+                "book_title": info["book_title"],
+                "lang": info["lang"],
+                "total_pages": info["total_pages"],
+                "has_toc": info["has_toc"],
+                "split_mode_used": info["split_mode_used"],
+                "chapters": chapters_meta,
+            }
+        )
+
+    @app.post("/api/books/import")
+    def import_book():
+        raw, filename, err = _read_uploaded_book()
+        if err:
+            return err
+        split_mode = (request.form.get("split_mode") or "auto").strip()
+        chunk_chars = int(request.form.get("chunk_chars") or 2500)
+        lang_override = (request.form.get("lang") or "auto").strip()
+        book_title_override = (request.form.get("book_title") or "").strip()
+        criteria_override = (request.form.get("criteria") or "").strip()
+        selected_raw = request.form.get("selected_chapters") or ""
+        selected_set: set[int] | None = None
+        if selected_raw.strip():
+            try:
+                parsed = json.loads(selected_raw)
+                if isinstance(parsed, list):
+                    selected_set = {int(x) for x in parsed}
+            except Exception:
+                selected_set = None
+
+        try:
+            info = extract_book_chapters(
+                raw, filename, split_mode=split_mode, chunk_chars=chunk_chars
+            )
+        except (ValueError, RuntimeError) as exc:
+            return jsonify({"error": str(exc)}), 400
+        except Exception as exc:
+            return jsonify({"error": f"解析书籍失败：{exc}"}), 400
+
+        book_title = book_title_override or info["book_title"]
+        lang = lang_override if lang_override in ("ja", "en", "ko") else info["lang"]
+        book_id = uuid.uuid4().hex[:12]
+
+        created = []
+        seq = 0
+        for ch in info["chapters"]:
+            if selected_set is not None and ch["chapter_idx"] not in selected_set:
+                continue
+            seq += 1
+            created.append(
+                _create_single_draft(
+                    ch["text"],
+                    raw_title=ch["title"],
+                    lang=lang,
+                    criteria_override=criteria_override,
+                    book_id=book_id,
+                    book_title=book_title,
+                    chapter_idx=seq,
+                )
+            )
+        if not created:
+            return jsonify({"error": "请至少选择一个有效章节"}), 400
+        return jsonify(
+            {
+                "book_id": book_id,
+                "book_title": book_title,
+                "lang": lang,
+                "count": len(created),
+                "created": created,
+            }
+        ), 201
+
+    @app.delete("/api/books/<book_id>")
+    def delete_book(book_id: str):
+        count = db.delete_book(book_id)
+        if count <= 0:
+            return jsonify({"error": "书籍不存在"}), 404
+        return jsonify({"deleted": count})
 
     @app.post("/api/articles/<int:article_id>/touch")
     def touch_article_route(article_id: int):
