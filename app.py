@@ -6,12 +6,15 @@ import asyncio
 import csv
 import hashlib
 import io
+import os
+import queue
+import threading
 import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from flask import Flask, Response, jsonify, make_response, request, send_from_directory
+from flask import Flask, Response, jsonify, make_response, request, send_from_directory, stream_with_context
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 from .llm import DEFAULT_PROMPTS, LLMError, detect_language, explain_grammar, lookup_token
@@ -453,18 +456,53 @@ def create_app(plugin: ReaderPlugin) -> Flask:
     }
     _YOUDAO_LE = {"ja": "jap", "ko": "ko", "en": "eng"}
 
-    def _synthesize_edge_tts(text: str, voice: str) -> bytes:
+    def _stream_edge_tts(text: str, voice: str, cache_file: Path):
+        """Stream edge-tts MP3 chunks as they arrive and cache atomically."""
         import edge_tts
 
-        async def _run() -> bytes:
-            comm = edge_tts.Communicate(text, voice)
-            buf = bytearray()
-            async for chunk in comm.stream():
-                if chunk.get("type") == "audio":
-                    buf.extend(chunk["data"])
-            return bytes(buf)
+        q: queue.Queue[bytes | BaseException | None] = queue.Queue()
 
-        return asyncio.run(_run())
+        def _worker() -> None:
+            async def _run() -> None:
+                comm = edge_tts.Communicate(text, voice)
+                async for chunk in comm.stream():
+                    if chunk.get("type") == "audio":
+                        q.put(chunk["data"])
+
+            try:
+                asyncio.run(_run())
+            except BaseException as exc:
+                q.put(exc)
+            finally:
+                q.put(None)
+
+        threading.Thread(target=_worker, daemon=True).start()
+        buf = bytearray()
+        first_chunk = q.get()
+        if isinstance(first_chunk, BaseException):
+            raise first_chunk
+        if first_chunk is None:
+            raise RuntimeError("empty edge-tts audio")
+
+        buf.extend(first_chunk)
+        yield first_chunk
+
+        while True:
+            item = q.get()
+            if item is None:
+                break
+            if isinstance(item, BaseException):
+                return
+            buf.extend(item)
+            yield item
+
+        if buf:
+            tmp_file = cache_file.with_suffix(".mp3.tmp")
+            try:
+                tmp_file.write_bytes(bytes(buf))
+                os.replace(tmp_file, cache_file)
+            except OSError:
+                pass
 
     def _synthesize_youdao_tts(text: str, le: str) -> bytes:
         url = (
@@ -493,29 +531,40 @@ def create_app(plugin: ReaderPlugin) -> Flask:
         cache_file = cache_dir / f"{key}.mp3"
 
         if cache_file.exists() and cache_file.stat().st_size > 0:
-            audio_bytes = cache_file.read_bytes()
-        else:
-            audio_bytes = b""
-            try:
-                audio_bytes = _synthesize_edge_tts(text, _TTS_VOICES[lang])
-            except Exception as exc:
-                plugin.logger.warning("edge-tts failed (%s), falling back to youdao", exc)
-            if not audio_bytes:
-                try:
-                    audio_bytes = _synthesize_youdao_tts(text, _YOUDAO_LE[lang])
-                except Exception as exc:
-                    plugin.logger.warning("youdao-tts failed: %s", exc)
-                    return jsonify({"error": "语音合成失败"}), 502
-            if audio_bytes:
-                try:
-                    cache_file.write_bytes(audio_bytes)
-                except OSError:
-                    pass
+            return Response(
+                cache_file.read_bytes(),
+                mimetype="audio/mpeg",
+                headers={"Cache-Control": "private, max-age=604800"},
+            )
 
-        return Response(
-            audio_bytes,
-            mimetype="audio/mpeg",
-            headers={"Cache-Control": "private, max-age=604800"},
-        )
+        try:
+            gen = _stream_edge_tts(text, _TTS_VOICES[lang], cache_file)
+            first = next(gen)
+
+            def _chained():
+                yield first
+                yield from gen
+
+            return Response(
+                stream_with_context(_chained()),
+                mimetype="audio/mpeg",
+                headers={"Cache-Control": "private, max-age=604800"},
+            )
+        except Exception as exc:
+            plugin.logger.warning("edge-tts failed (%s), falling back to youdao", exc)
+            try:
+                audio_bytes = _synthesize_youdao_tts(text, _YOUDAO_LE[lang])
+            except Exception as y_exc:
+                plugin.logger.warning("youdao-tts failed: %s", y_exc)
+                return jsonify({"error": "语音合成失败"}), 502
+            try:
+                cache_file.write_bytes(audio_bytes)
+            except OSError:
+                pass
+            return Response(
+                audio_bytes,
+                mimetype="audio/mpeg",
+                headers={"Cache-Control": "private, max-age=604800"},
+            )
 
     return app

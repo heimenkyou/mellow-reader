@@ -13,6 +13,15 @@
     importLang: "auto",
     activeTokenEl: null,
     selPayload: null,
+    tts: {
+      active: false,
+      paused: false,
+      list: [],
+      idx: 0,
+      rate: Number(localStorage.getItem("yomu_tts_rate") || "1") || 1,
+      currentLoc: null,
+      prefetched: new Set(),
+    },
   };
 
   const $ = (id) => document.getElementById(id);
@@ -173,9 +182,60 @@
     }, 60);
   }
 
-  function speak(text, lang) {
+  function ttsUrl(text, lang) {
+    return `/api/tts?lang=${encodeURIComponent(lang || "en")}&text=${encodeURIComponent((text || "").trim())}`;
+  }
+
+  function prefetchTts(text, lang) {
     const clean = (text || "").trim();
     if (!clean) return;
+    const key = `${lang}:${clean}`;
+    if (state.tts.prefetched.has(key)) return;
+    state.tts.prefetched.add(key);
+    fetch(ttsUrl(clean, lang), { credentials: "same-origin" }).catch(() => {});
+  }
+
+  function highlightSpeakingSentence(loc, scroll = false) {
+    document.querySelectorAll(".sent-block.is-speaking").forEach((el) => {
+      el.classList.remove("is-speaking");
+    });
+    state.tts.currentLoc = loc || null;
+    if (!loc) return;
+    const target = document.querySelector(
+      `.sent-block[data-p="${loc.p}"][data-s="${loc.s}"]`
+    );
+    if (target) {
+      target.classList.add("is-speaking");
+      if (scroll) {
+        const r = target.getBoundingClientRect();
+        if (r.top < 70 || r.bottom > window.innerHeight - 100) {
+          target.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      }
+    }
+  }
+
+  function updateTtsPlayerUI() {
+    const bar = $("tts-player");
+    const btnReadAll = $("btn-read-all");
+    if (!state.tts.active) {
+      bar.classList.add("hidden");
+      btnReadAll?.classList.remove("active");
+      return;
+    }
+    bar.classList.remove("hidden");
+    btnReadAll?.classList.add("active");
+    $("tts-play-pause").textContent = state.tts.paused ? "▶" : "⏸";
+    $("tts-progress").textContent = `${state.tts.idx + 1} / ${state.tts.list.length}`;
+    $("tts-rate").textContent = `${state.tts.rate}x`;
+  }
+
+  function speak(text, lang, { onEnded = null, loc = null, scroll = false } = {}) {
+    const clean = (text || "").trim();
+    if (!clean) {
+      if (onEnded) onEnded();
+      return;
+    }
     if ("speechSynthesis" in window) {
       try {
         window.speechSynthesis.cancel();
@@ -186,19 +246,125 @@
     }
     const audio = state.ttsAudio;
     audio.pause();
-    const url = `/api/tts?lang=${encodeURIComponent(lang || "en")}&text=${encodeURIComponent(clean)}`;
+    audio.onended = null;
+    audio.onerror = null;
+
+    highlightSpeakingSentence(loc, scroll);
+
     let fellBack = false;
+    const handleFinish = () => {
+      if (onEnded) {
+        onEnded();
+      } else if (!state.tts.active) {
+        highlightSpeakingSentence(null);
+      }
+    };
     const fallback = () => {
       if (fellBack) return;
       fellBack = true;
       speakLocal(clean, lang);
+      if (!state.tts.active && !onEnded) {
+        setTimeout(() => highlightSpeakingSentence(null), 1500);
+      }
     };
+
+    audio.onended = handleFinish;
     audio.onerror = fallback;
-    audio.src = url;
+    audio.src = ttsUrl(clean, lang);
+    audio.playbackRate = state.tts.rate || 1;
     const p = audio.play();
     if (p && typeof p.catch === "function") {
       p.catch(() => fallback());
     }
+  }
+
+  function buildArticleSpeechList() {
+    const a = state.article;
+    if (!a) return [];
+    const list = [];
+    (a.paragraphs || []).forEach((para, pIdx) => {
+      (para.sentences || []).forEach((sent, sIdx) => {
+        const text = (sent.orig || "").trim();
+        if (text) list.push({ p: pIdx, s: sIdx, text });
+      });
+    });
+    return list;
+  }
+
+  function playQueueAt(idx) {
+    const a = state.article;
+    if (!a || !state.tts.active) return;
+    if (idx < 0) idx = 0;
+    if (idx >= state.tts.list.length) {
+      stopReadAll();
+      showToast("全文朗读已完成", "success");
+      return;
+    }
+    state.tts.idx = idx;
+    state.tts.paused = false;
+    updateTtsPlayerUI();
+
+    const item = state.tts.list[idx];
+    // Prefetch next 2 sentences so transitions are seamless
+    if (state.tts.list[idx + 1]) prefetchTts(state.tts.list[idx + 1].text, a.lang);
+    if (state.tts.list[idx + 2]) prefetchTts(state.tts.list[idx + 2].text, a.lang);
+
+    speak(item.text, a.lang, {
+      loc: { p: item.p, s: item.s },
+      scroll: true,
+      onEnded: () => {
+        if (state.tts.active && !state.tts.paused) {
+          playQueueAt(idx + 1);
+        }
+      },
+    });
+  }
+
+  function startReadAll(startLoc = null) {
+    const list = buildArticleSpeechList();
+    if (!list.length) {
+      showToast("当前文章暂无可朗读内容", "warn");
+      return;
+    }
+    state.tts.list = list;
+    state.tts.active = true;
+    state.tts.paused = false;
+
+    let startIdx = 0;
+    const targetLoc = startLoc || state.tts.currentLoc;
+    if (targetLoc) {
+      const found = list.findIndex((x) => x.p === targetLoc.p && x.s === targetLoc.s);
+      if (found >= 0) startIdx = found;
+    }
+    playQueueAt(startIdx);
+  }
+
+  function jumpReadAllTo(p, s) {
+    if (!state.tts.active) return false;
+    const list = buildArticleSpeechList();
+    state.tts.list = list;
+    const found = list.findIndex((x) => x.p === p && x.s === s);
+    if (found >= 0) {
+      playQueueAt(found);
+      return true;
+    }
+    return false;
+  }
+
+  function stopReadAll() {
+    state.tts.active = false;
+    state.tts.paused = false;
+    if (state.ttsAudio) {
+      state.ttsAudio.onended = null;
+      state.ttsAudio.pause();
+    }
+    if ("speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch (_) {}
+    }
+    highlightSpeakingSentence(null);
+    updateTtsPlayerUI();
   }
 
   function detectLangClient(text) {
@@ -324,6 +490,9 @@
   // ---------- Reader ----------
 
   async function openArticle(id) {
+    if (state.article?.id !== id && state.tts.active) {
+      stopReadAll();
+    }
     if (state.pollTimer) {
       clearInterval(state.pollTimer);
       state.pollTimer = null;
@@ -518,6 +687,9 @@
       .join("");
 
     bindReaderEvents();
+    if (state.tts.currentLoc) {
+      highlightSpeakingSentence(state.tts.currentLoc, false);
+    }
   }
 
   function bindReaderEvents() {
@@ -564,8 +736,11 @@
 
     container.querySelectorAll(".btn-sent-speak").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const sent = state.article.paragraphs[btn.dataset.p].sentences[btn.dataset.s];
-        speak(sent.orig, state.article.lang);
+        const p = Number(btn.dataset.p);
+        const s = Number(btn.dataset.s);
+        if (state.tts.active && jumpReadAllTo(p, s)) return;
+        const sent = state.article.paragraphs[p].sentences[s];
+        speak(sent.orig, state.article.lang, { loc: { p, s } });
       });
     });
 
@@ -1158,6 +1333,47 @@
     $("modal-vocab").classList.remove("hidden");
     loadVocab();
   });
+
+  $("btn-read-all").addEventListener("click", () => {
+    if (state.tts.active) {
+      stopReadAll();
+    } else {
+      startReadAll();
+      showToast("已开启全文朗读：点击任意句子的 🔊 可直接跳转", "info", 3000);
+    }
+  });
+
+  $("tts-prev").addEventListener("click", () => {
+    if (state.tts.active) playQueueAt(state.tts.idx - 1);
+  });
+
+  $("tts-next").addEventListener("click", () => {
+    if (state.tts.active) playQueueAt(state.tts.idx + 1);
+  });
+
+  $("tts-play-pause").addEventListener("click", () => {
+    if (!state.tts.active || !state.ttsAudio) return;
+    if (state.tts.paused) {
+      state.tts.paused = false;
+      state.ttsAudio.playbackRate = state.tts.rate || 1;
+      state.ttsAudio.play().catch(() => {});
+    } else {
+      state.tts.paused = true;
+      state.ttsAudio.pause();
+    }
+    updateTtsPlayerUI();
+  });
+
+  $("tts-rate").addEventListener("click", () => {
+    const rates = [0.8, 1.0, 1.2, 1.5];
+    const idx = rates.indexOf(state.tts.rate);
+    state.tts.rate = rates[(idx + 1) % rates.length];
+    localStorage.setItem("yomu_tts_rate", String(state.tts.rate));
+    if (state.ttsAudio) state.ttsAudio.playbackRate = state.tts.rate;
+    updateTtsPlayerUI();
+  });
+
+  $("tts-stop").addEventListener("click", () => stopReadAll());
 
   $("btn-furigana").addEventListener("click", () => {
     const order = ["all", "target", "off"];

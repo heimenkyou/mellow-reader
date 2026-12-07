@@ -48,6 +48,7 @@
           <h1 id="top-title" class="top-title">选择或导入文章</h1>
         </div>
         <div class="topbar-actions" id="reader-controls" style="display:none;">
+          <button id="btn-read-all" class="pill-btn" title="全文连续朗读">🔊 朗读</button>
           <button id="btn-furigana" class="pill-btn" title="切换上方注音/汉字/原词">注音</button>
           <button id="btn-trans" class="pill-btn" title="切换译文显示">译文</button>
           <button id="btn-article-info" class="icon-btn" title="解析详情与日志" aria-label="解析详情与日志">
@@ -117,6 +118,16 @@
         <button id="confirm-ok" class="primary-btn">确定</button>
       </div>
     </div>
+  </div>
+
+  <!-- Floating Full-Article TTS Player -->
+  <div id="tts-player" class="tts-player hidden" role="region" aria-label="全文朗读控制栏">
+    <button id="tts-prev" class="icon-btn" title="上一句">⏮</button>
+    <button id="tts-play-pause" class="pill-btn tts-main-btn" title="暂停 / 继续">⏸</button>
+    <button id="tts-next" class="icon-btn" title="下一句">⏭</button>
+    <span id="tts-progress" class="tts-progress">1 / 1</span>
+    <button id="tts-rate" class="small-btn" title="切换语速">1.0x</button>
+    <button id="tts-stop" class="icon-btn" title="结束朗读">✕</button>
   </div>
 
   <!-- Floating Selection Lookup Button -->
