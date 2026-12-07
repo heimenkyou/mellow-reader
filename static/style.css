@@ -209,10 +209,13 @@ body {
 
 /* Collapsible Book Group in Sidebar */
 .side-book-group {
-  margin-bottom: 4px;
+  margin-bottom: 6px;
   border-radius: 10px;
 }
 .side-book-header {
+  position: sticky;
+  top: 0;
+  z-index: 4;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -221,11 +224,12 @@ body {
   border-radius: 10px;
   cursor: pointer;
   user-select: none;
-  background: rgba(255, 255, 255, 0.45);
+  background: var(--bg-soft, #efede2);
   border: 1px solid var(--border);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
 }
 .side-book-header:hover {
-  background: rgba(255, 255, 255, 0.78);
+  background: #f8f6ee;
 }
 .side-book-title {
   font-size: 13px;
