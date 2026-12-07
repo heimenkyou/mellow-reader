@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 from flask import Flask, Response, jsonify, make_response, request, send_from_directory, stream_with_context
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
-from .book_import import extract_book_chapters
+from .book_import import extract_book_chapters, locate_sentence_in_page, render_book_page_png
 from .llm import (
     DEFAULT_PROMPTS,
     LLMError,
@@ -205,6 +205,7 @@ def create_app(plugin: ReaderPlugin) -> Flask:
         book_id: str = "",
         book_title: str = "",
         chapter_idx: int = 0,
+        para_blocks: list[dict] | None = None,
     ) -> dict:
         if lang == "auto" or lang not in ("ja", "en", "ko"):
             lang = detect_language(text)
@@ -226,6 +227,7 @@ def create_app(plugin: ReaderPlugin) -> Flask:
             book_id=book_id,
             book_title=book_title,
             chapter_idx=chapter_idx,
+            para_blocks=para_blocks,
         )
         return {"id": article_id, "title": title, "lang": lang, "status": "draft"}
 
@@ -348,6 +350,7 @@ def create_app(plugin: ReaderPlugin) -> Flask:
         book_title = book_title_override or info["book_title"]
         lang = lang_override if lang_override in ("ja", "en", "ko") else info["lang"]
         book_id = uuid.uuid4().hex[:12]
+        ext = Path(filename).suffix.lstrip(".").lower() or "pdf"
 
         created = []
         seq = 0
@@ -364,10 +367,12 @@ def create_app(plugin: ReaderPlugin) -> Flask:
                     book_id=book_id,
                     book_title=book_title,
                     chapter_idx=seq,
+                    para_blocks=ch.get("para_blocks"),
                 )
             )
         if not created:
             return jsonify({"error": "请至少选择一个有效章节"}), 400
+        plugin.save_book_file(book_id, ext, raw)
         return jsonify(
             {
                 "book_id": book_id,
@@ -381,9 +386,42 @@ def create_app(plugin: ReaderPlugin) -> Flask:
     @app.delete("/api/books/<book_id>")
     def delete_book(book_id: str):
         count = db.delete_book(book_id)
+        plugin.delete_book_file(book_id)
         if count <= 0:
             return jsonify({"error": "书籍不存在"}), 404
         return jsonify({"deleted": count})
+
+    @app.get("/api/books/<book_id>/page/<int:page_num>")
+    def get_book_page_image(book_id: str, page_num: int):
+        book_path = plugin.get_book_file(book_id)
+        if not book_path:
+            return jsonify({"error": "原书籍文件不存在（可能是旧版导入，请重新导入）"}), 404
+        dpi = int(request.args.get("dpi") or 135)
+        try:
+            img_bytes, total = render_book_page_png(book_path, page_num, dpi=dpi)
+        except Exception as exc:
+            return jsonify({"error": f"渲染页面失败：{exc}"}), 400
+        resp = Response(img_bytes, mimetype="image/jpeg")
+        resp.headers["Cache-Control"] = "private, max-age=86400"
+        resp.headers["X-Total-Pages"] = str(total)
+        return resp
+
+    @app.post("/api/books/<book_id>/locate")
+    def locate_book_sentence(book_id: str):
+        book_path = plugin.get_book_file(book_id)
+        if not book_path:
+            return jsonify({"rects": []}), 404
+        data = request.get_json(silent=True) or {}
+        page_num = int(data.get("page") or 1)
+        query = (data.get("query") or "").strip()
+        clip = data.get("clip")
+        if not isinstance(clip, list) or len(clip) != 4:
+            clip = None
+        try:
+            rects = locate_sentence_in_page(book_path, page_num, query, clip_norm=clip)
+        except Exception:
+            rects = [clip] if clip else []
+        return jsonify({"page": page_num, "rects": rects})
 
     @app.post("/api/articles/<int:article_id>/touch")
     def touch_article_route(article_id: int):
@@ -430,6 +468,7 @@ def create_app(plugin: ReaderPlugin) -> Flask:
         if not article:
             return jsonify({"error": "文章不存在"}), 404
         article["known_words"] = db.get_known_words(article["lang"])
+        article["has_book_file"] = bool(plugin.get_book_file(article.get("book_id") or ""))
         return jsonify(article)
 
     @app.post("/api/articles/<int:article_id>/reparse")

@@ -586,14 +586,17 @@ class Database:
                 return
             paragraphs = json.loads(row["paragraphs_json"])
             if 0 <= para_idx < len(paragraphs):
+                old_para = paragraphs[para_idx]
                 old_sents = {
                     s.get("orig"): s.get("grammar")
-                    for s in paragraphs[para_idx].get("sentences", [])
+                    for s in old_para.get("sentences", [])
                     if s.get("grammar")
                 }
                 for s in para_data.get("sentences", []):
                     if not s.get("grammar") and s.get("orig") in old_sents:
                         s["grammar"] = old_sents[s["orig"]]
+                if old_para.get("pdf_loc") and not para_data.get("pdf_loc"):
+                    para_data["pdf_loc"] = old_para["pdf_loc"]
                 paragraphs[para_idx] = para_data
             done_count = sum(1 for p in paragraphs if p.get("status") == "done")
             has_error = any(p.get("status") == "error" for p in paragraphs)
@@ -671,6 +674,98 @@ class Database:
                 ),
             )
             return para_done
+
+    def update_mapped_sentences(
+        self,
+        article_id: int,
+        updates: list[tuple[int, int, dict[str, Any]]],
+    ) -> None:
+        """Apply parsed sentences mapped to arbitrary (para_idx, sent_idx) coordinates."""
+        if not updates:
+            return
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT paragraphs_json FROM articles WHERE id = ?", (article_id,)
+            ).fetchone()
+            if not row:
+                return
+            paragraphs = json.loads(row["paragraphs_json"])
+            touched_paras: set[int] = set()
+            for para_idx, sent_idx, new_sent in updates:
+                if not (0 <= para_idx < len(paragraphs)):
+                    continue
+                sents = paragraphs[para_idx].get("sentences", [])
+                if not (0 <= sent_idx < len(sents)):
+                    continue
+                old_grammar = sents[sent_idx].get("grammar")
+                item = dict(new_sent)
+                item["done"] = True
+                if old_grammar and not item.get("grammar"):
+                    item["grammar"] = old_grammar
+                sents[sent_idx] = item
+                touched_paras.add(para_idx)
+            for p_idx in touched_paras:
+                para = paragraphs[p_idx]
+                if all(s.get("done") for s in para.get("sentences", [])):
+                    para["status"] = "done"
+                    para.pop("error", None)
+            done_count = sum(1 for p in paragraphs if p.get("status") == "done")
+            has_error = any(p.get("status") == "error" for p in paragraphs)
+            all_finished = all(p.get("status") in ("done", "error") for p in paragraphs)
+            status = (
+                ("partial" if has_error else "ready") if all_finished else "parsing"
+            )
+            conn.execute(
+                """
+                UPDATE articles
+                SET paragraphs_json = ?, done_paras = ?, status = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    json.dumps(paragraphs, ensure_ascii=False),
+                    done_count,
+                    status,
+                    _utc_now(),
+                    article_id,
+                ),
+            )
+
+    def mark_paragraphs_error(
+        self, article_id: int, para_indices: list[int], error: str
+    ) -> None:
+        if not para_indices:
+            return
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT paragraphs_json FROM articles WHERE id = ?", (article_id,)
+            ).fetchone()
+            if not row:
+                return
+            paragraphs = json.loads(row["paragraphs_json"])
+            for p_idx in para_indices:
+                if 0 <= p_idx < len(paragraphs) and paragraphs[p_idx].get("status") != "done":
+                    paragraphs[p_idx]["status"] = "error"
+                    paragraphs[p_idx]["error"] = error
+            done_count = sum(1 for p in paragraphs if p.get("status") == "done")
+            has_error = any(p.get("status") == "error" for p in paragraphs)
+            all_finished = all(p.get("status") in ("done", "error") for p in paragraphs)
+            status = (
+                ("partial" if has_error else "ready") if all_finished else "parsing"
+            )
+            conn.execute(
+                """
+                UPDATE articles
+                SET paragraphs_json = ?, done_paras = ?, status = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    json.dumps(paragraphs, ensure_ascii=False),
+                    done_count,
+                    status,
+                    _utc_now(),
+                    article_id,
+                ),
+            )
 
     def set_article_error(self, article_id: int, error: str) -> None:
         with self._lock, self._connect() as conn:

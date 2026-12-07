@@ -9,6 +9,10 @@
     knownSet: new Set(),
     furiganaMode: localStorage.getItem("yomu_furigana") || "all", // all | target | off
     showTrans: localStorage.getItem("yomu_trans") !== "off",
+    pdfSplitOpen: localStorage.getItem("yomu_pdf_split") === "on",
+    pdfPage: 1,
+    pdfLoadedArticleId: 0,
+    pdfLocateSeq: 0,
     pollTimer: null,
     importLang: "auto",
     expandedBooks: new Set(),
@@ -220,6 +224,7 @@
           target.scrollIntoView({ behavior: "smooth", block: "center" });
         }
       }
+      syncPdfToSentence(loc.p, loc.s);
     }
   }
 
@@ -676,11 +681,132 @@
       state.pollTimer = null;
     }
     state.article = null;
+    state.pdfLoadedArticleId = 0;
+    state.pdfLocateSeq++;
     $("reader-area").classList.add("hidden");
+    $("pdf-pane").classList.add("hidden");
+    $("pdf-page-img")?.removeAttribute("src");
+    $("pdf-page-img")?.removeAttribute("data-src");
+    if ($("pdf-highlight-layer")) $("pdf-highlight-layer").innerHTML = "";
+    document.querySelector(".reader-container")?.classList.remove("is-pdf-split");
     $("empty-state").classList.remove("hidden");
     $("reader-controls").style.display = "none";
     $("top-title").textContent = "选择或导入文章";
     if (refresh) loadArticles();
+  }
+
+  // ---------- PDF Split-Pane Sync ----------
+
+  function drawPdfHighlights(rects) {
+    const layer = $("pdf-highlight-layer");
+    if (!layer) return;
+    if (!rects || !rects.length) {
+      layer.innerHTML = "";
+      return;
+    }
+    layer.innerHTML = rects
+      .map((r) => {
+        const [x0, y0, x1, y1] = r;
+        const left = (x0 * 100).toFixed(3);
+        const top = (y0 * 100).toFixed(3);
+        const w = Math.max(0.5, (x1 - x0) * 100).toFixed(3);
+        const h = Math.max(0.5, (y1 - y0) * 100).toFixed(3);
+        return `<div class="pdf-hl-box" style="left:${left}%;top:${top}%;width:${w}%;height:${h}%;"></div>`;
+      })
+      .join("");
+    const first = layer.querySelector(".pdf-hl-box");
+    const paneBody = $("pdf-pane-body");
+    if (first && paneBody) {
+      setTimeout(() => {
+        const bodyRect = paneBody.getBoundingClientRect();
+        const boxRect = first.getBoundingClientRect();
+        const targetTop =
+          paneBody.scrollTop +
+          (boxRect.top - bodyRect.top) -
+          (paneBody.clientHeight - boxRect.height) / 2;
+        paneBody.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
+      }, 40);
+    }
+  }
+
+  function loadPdfPage(pageNum, rects = []) {
+    const a = state.article;
+    if (!a || !a.book_id || !a.has_book_file) return;
+    const p = Math.max(1, Number(pageNum || 1));
+    state.pdfPage = p;
+    state.pdfLoadedArticleId = a.id;
+    $("pdf-page-label").textContent = `第 ${p} 页`;
+    const img = $("pdf-page-img");
+    const targetSrc = `/api/books/${encodeURIComponent(a.book_id)}/page/${p}?dpi=135`;
+    if (img.getAttribute("data-src") !== targetSrc) {
+      img.setAttribute("data-src", targetSrc);
+      img.onload = () => {
+        drawPdfHighlights(rects);
+        const nextPre = new Image();
+        nextPre.src = `/api/books/${encodeURIComponent(a.book_id)}/page/${p + 1}?dpi=135`;
+      };
+      img.src = targetSrc;
+    } else {
+      drawPdfHighlights(rects);
+    }
+  }
+
+  function syncPdfLayout() {
+    const a = state.article;
+    const active = Boolean(a && a.has_book_file && state.pdfSplitOpen);
+    const container = document.querySelector(".reader-container");
+    const pane = $("pdf-pane");
+    if (container) container.classList.toggle("is-pdf-split", active);
+    if (pane) pane.classList.toggle("hidden", !active);
+    if (!active) {
+      state.pdfLoadedArticleId = 0;
+      state.pdfLocateSeq++;
+      $("pdf-page-img")?.removeAttribute("src");
+      $("pdf-page-img")?.removeAttribute("data-src");
+      if ($("pdf-highlight-layer")) $("pdf-highlight-layer").innerHTML = "";
+      return;
+    }
+    const firstPara = (a.paragraphs || []).find((pr) => pr.pdf_loc && pr.pdf_loc.p);
+    if (state.pdfLoadedArticleId !== a.id) {
+      state.pdfLocateSeq++;
+      const startPage = firstPara ? firstPara.pdf_loc.p : 1;
+      const startRects = firstPara?.pdf_loc?.b ? [firstPara.pdf_loc.b] : [];
+      loadPdfPage(startPage, startRects);
+    }
+  }
+
+  async function syncPdfToSentence(pIdx, sIdx) {
+    document.querySelectorAll(".sent-block.is-pdf-synced").forEach((el) => {
+      el.classList.remove("is-pdf-synced");
+    });
+    const sentEl = document.querySelector(`.sent-block[data-p="${pIdx}"][data-s="${sIdx}"]`);
+    if (sentEl) sentEl.classList.add("is-pdf-synced");
+
+    const a = state.article;
+    if (!a || !a.has_book_file || !state.pdfSplitOpen) return;
+    const para = a.paragraphs?.[pIdx];
+    const sent = para?.sentences?.[sIdx];
+    const loc = para?.pdf_loc;
+    if (!loc || !loc.p) return;
+
+    loadPdfPage(loc.p, loc.b ? [loc.b] : []);
+    if (!sent || !sent.orig) return;
+    const seq = ++state.pdfLocateSeq;
+    try {
+      const res = await api(`/api/books/${encodeURIComponent(a.book_id)}/locate`, {
+        method: "POST",
+        body: JSON.stringify({
+          page: loc.p,
+          query: sent.orig,
+          clip: loc.b || null,
+        }),
+      });
+      if (seq === state.pdfLocateSeq && state.pdfPage === loc.p && res.rects?.length) {
+        drawPdfHighlights(res.rects);
+      }
+    } catch (_) {
+      // Keep paragraph-level highlight as fallback
+    }
   }
 
   // ---------- Reader ----------
@@ -728,6 +854,7 @@
 
       updateControlButtons();
       renderReader();
+      syncPdfLayout();
     } catch (err) {
       if (!silent) showToast(err.message, "error");
     }
@@ -743,11 +870,111 @@
     const btnT = $("btn-trans");
     btnT.textContent = state.showTrans ? "译文" : "译文·关";
     btnT.classList.toggle("active", state.showTrans);
+
+    const btnPdf = $("btn-pdf-split");
+    if (btnPdf) {
+      const hasBook = Boolean(state.article?.has_book_file);
+      btnPdf.classList.toggle("hidden", !hasBook);
+      btnPdf.classList.toggle("active", hasBook && state.pdfSplitOpen);
+      btnPdf.textContent = state.pdfSplitOpen ? "📄 对照·开" : "📄 对照";
+    }
   }
 
   function isKnownToken(tok) {
     if (!tok || typeof tok === "string") return false;
     return state.knownSet.has(tok.t) || (tok.b && state.knownSet.has(tok.b));
+  }
+
+  function buildParagraphHtml(a, para, pIdx) {
+    const sentsHtml = (para.sentences || [])
+      .map((sent, sIdx) => {
+        const tokensHtml = (sent.tk || [])
+          .map((tok, tIdx) => {
+            if (typeof tok === "string") {
+              if (!tok.trim()) return escapeHtml(tok);
+              return `<span class="tok" data-p="${pIdx}" data-s="${sIdx}" data-t="${tIdx}">${escapeHtml(tok)}</span>`;
+            }
+            const known = isKnownToken(tok);
+            const isTarget = Boolean(tok.m) && !known;
+            let inner = escapeHtml(tok.t);
+
+            // Above-word annotation: kanji furigana / Korean hanja (r) OR loanword origin (o)
+            const validR =
+              tok.r &&
+              tok.r !== tok.t &&
+              (a.lang !== "ja" || hasKanji(tok.t));
+            const topAnno = (validR ? tok.r : "") || (a.lang !== "en" ? tok.o : "");
+            if (a.lang !== "en" && topAnno) {
+              const showRuby =
+                state.furiganaMode === "all" ||
+                (state.furiganaMode === "target" && isTarget);
+              if (showRuby) inner = buildRubyHtml(tok.t, topAnno, a.lang);
+            }
+
+            const hasSubs = Array.isArray(tok.subs) && tok.subs.length > 0;
+            const cls = [
+              "tok",
+              isTarget ? "is-target" : "",
+              hasSubs ? "has-subs" : "",
+            ]
+              .filter(Boolean)
+              .join(" ");
+            return `<span class="${cls}" data-p="${pIdx}" data-s="${sIdx}" data-t="${tIdx}">${inner}</span>`;
+          })
+          .join("");
+
+        const hasGrammar = Array.isArray(sent.grammar) && sent.grammar.length > 0;
+        const grammarTag = hasGrammar
+          ? `<span class="sent-grammar-tag has-grammar" data-p="${pIdx}" data-s="${sIdx}" title="已解析（点击查看）">语法解析 ✓</span>`
+          : "";
+        const trHtml =
+          state.showTrans && sent.tr
+            ? `<div class="sent-tr">${escapeHtml(sent.tr)}${grammarTag}</div>`
+            : grammarTag
+            ? `<div class="sent-tr">${grammarTag}</div>`
+            : "";
+
+        return `
+          <div class="sent-block" data-p="${pIdx}" data-s="${sIdx}">
+            <div class="sent-text">${tokensHtml}</div>
+            ${trHtml}
+            <div class="sent-tools">
+              <button class="sent-tools-btn btn-sent-speak" title="朗读整句" data-p="${pIdx}" data-s="${sIdx}">${SPEAKER_SVG}<span>朗读</span></button>
+              <button class="sent-tools-btn btn-sent-grammar ${hasGrammar ? "has-grammar" : ""}" title="${hasGrammar ? "已解析（点击查看）" : "语法解析"}" data-p="${pIdx}" data-s="${sIdx}">${hasGrammar ? "语法解析 ✓" : "✨ 语法解析"}</button>
+              <button class="sent-tools-btn btn-reparse-para" title="重新解析本段" data-p="${pIdx}">↻ 重解析本段</button>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    const pState =
+      para.status === "error"
+        ? "error"
+        : para.status === "pending" && a.status === "parsing"
+        ? "parsing"
+        : para.status === "done"
+        ? "done"
+        : "draft";
+    const pillHtml =
+      pState === "parsing"
+        ? `<span class="para-pill parsing">⏳ 第 ${pIdx + 1} 段 · AI 解析中…</span>`
+        : pState === "error"
+        ? `<span class="para-pill error">❌ 第 ${pIdx + 1} 段 · 解析失败</span>`
+        : "";
+    const topActionHtml =
+      pState === "parsing"
+        ? `<button class="small-btn" disabled>解析中…</button>`
+        : pState === "error"
+        ? `<button class="small-btn btn-reparse-para" data-p="${pIdx}">重试本段</button>`
+        : "";
+
+    return `
+      <div class="para-block" data-p-idx="${pIdx}" data-status="${pState}">
+        ${pillHtml || topActionHtml ? `<div class="para-head">${pillHtml || "<span></span>"}${topActionHtml}</div>` : ""}
+        ${sentsHtml}
+      </div>
+    `;
   }
 
   function renderReader() {
@@ -778,7 +1005,7 @@
       banner.classList.remove("hidden");
       cancelBtn.classList.add("hidden");
       retryBtn.classList.remove("hidden");
-      $("parse-status-text").textContent = `⚠️ 未完成（已完成 ${a.done_paras} / ${a.total_paras} 段）`;
+      $("parse-status-text").textContent = `⚠️ 部分解析完成 (${a.done_paras} / ${a.total_paras} 段)，可重试失败段落`;
     } else {
       draftPanel.classList.add("hidden");
       banner.classList.add("hidden");
@@ -788,101 +1015,61 @@
     container.dataset.lang = a.lang;
     container.classList.toggle("no-furigana", state.furiganaMode === "off" || a.lang === "en");
 
-    container.innerHTML = (a.paragraphs || [])
-      .map((para, pIdx) => {
-        const sentsHtml = (para.sentences || [])
-          .map((sent, sIdx) => {
-            const tokensHtml = (sent.tk || [])
-              .map((tok, tIdx) => {
-                if (typeof tok === "string") {
-                  if (!tok.trim()) return escapeHtml(tok);
-                  return `<span class="tok" data-p="${pIdx}" data-s="${sIdx}" data-t="${tIdx}">${escapeHtml(tok)}</span>`;
-                }
-                const known = isKnownToken(tok);
-                const isTarget = Boolean(tok.m) && !known;
-                let inner = escapeHtml(tok.t);
+    const paras = a.paragraphs || [];
+    const existingBlocks = container.querySelectorAll(":scope > .para-block");
+    const canIncremental =
+      Number(container.dataset.renderedArticleId || 0) === a.id &&
+      existingBlocks.length === paras.length;
 
-                // Above-word annotation: kanji furigana / Korean hanja (r) OR loanword origin (o)
-                const validR =
-                  tok.r &&
-                  tok.r !== tok.t &&
-                  (a.lang !== "ja" || hasKanji(tok.t));
-                const topAnno = (validR ? tok.r : "") || (a.lang !== "en" ? tok.o : "");
-                if (a.lang !== "en" && topAnno) {
-                  const showRuby =
-                    state.furiganaMode === "all" ||
-                    (state.furiganaMode === "target" && isTarget);
-                  if (showRuby) inner = buildRubyHtml(tok.t, topAnno, a.lang);
-                }
+    if (canIncremental) {
+      // Anchor viewport to the first visible unchanged/stable sentence or paragraph
+      let anchorEl = null;
+      let anchorTop = 0;
+      const allSents = container.querySelectorAll(".sent-block");
+      for (const sb of allSents) {
+        const r = sb.getBoundingClientRect();
+        if (r.bottom > 70) {
+          anchorEl = sb;
+          anchorTop = r.top;
+          break;
+        }
+      }
 
-                const hasSubs = Array.isArray(tok.subs) && tok.subs.length > 0;
-                const cls = [
-                  "tok",
-                  isTarget ? "is-target" : "",
-                  hasSubs ? "has-subs" : "",
-                ]
-                  .filter(Boolean)
-                  .join(" ");
-                return `<span class="${cls}" data-p="${pIdx}" data-s="${sIdx}" data-t="${tIdx}">${inner}</span>`;
-              })
-              .join("");
+      const tmp = document.createElement("div");
+      paras.forEach((para, pIdx) => {
+        const oldBlock = existingBlocks[pIdx];
+        const html = buildParagraphHtml(a, para, pIdx);
+        if (oldBlock._lastHtml === html) return;
+        tmp.innerHTML = html;
+        const newBlock = tmp.firstElementChild;
+        newBlock._lastHtml = html;
+        if (anchorEl && oldBlock.contains(anchorEl)) {
+          const sIdx = anchorEl.dataset.s;
+          oldBlock.replaceWith(newBlock);
+          bindReaderEvents(newBlock);
+          anchorEl = newBlock.querySelector(`.sent-block[data-s="${sIdx}"]`) || newBlock;
+        } else {
+          oldBlock.replaceWith(newBlock);
+          bindReaderEvents(newBlock);
+        }
+      });
 
-            const hasGrammar = Array.isArray(sent.grammar) && sent.grammar.length > 0;
-            const grammarTag = hasGrammar
-              ? `<span class="sent-grammar-tag has-grammar" data-p="${pIdx}" data-s="${sIdx}" title="已解析（点击查看）">语法解析 ✓</span>`
-              : "";
-            const trHtml =
-              state.showTrans && sent.tr
-                ? `<div class="sent-tr">${escapeHtml(sent.tr)}${grammarTag}</div>`
-                : grammarTag
-                ? `<div class="sent-tr">${grammarTag}</div>`
-                : "";
+      if (anchorEl && anchorEl.isConnected && window.scrollY > 40) {
+        const delta = anchorEl.getBoundingClientRect().top - anchorTop;
+        if (Math.abs(delta) > 1) {
+          window.scrollBy(0, delta);
+        }
+      }
+    } else {
+      container.dataset.renderedArticleId = String(a.id);
+      const htmlList = paras.map((para, pIdx) => buildParagraphHtml(a, para, pIdx));
+      container.innerHTML = htmlList.join("");
+      container.querySelectorAll(":scope > .para-block").forEach((blk, idx) => {
+        blk._lastHtml = htmlList[idx];
+      });
+      bindReaderEvents(container);
+    }
 
-            return `
-              <div class="sent-block" data-p="${pIdx}" data-s="${sIdx}">
-                <div class="sent-text">${tokensHtml}</div>
-                ${trHtml}
-                <div class="sent-tools">
-                  <button class="sent-tools-btn btn-sent-speak" title="朗读整句" data-p="${pIdx}" data-s="${sIdx}">${SPEAKER_SVG}<span>朗读</span></button>
-                  <button class="sent-tools-btn btn-sent-grammar ${hasGrammar ? "has-grammar" : ""}" title="${hasGrammar ? "已解析（点击查看）" : "语法解析"}" data-p="${pIdx}" data-s="${sIdx}">${hasGrammar ? "语法解析 ✓" : "✨ 语法解析"}</button>
-                  <button class="sent-tools-btn btn-reparse-para" title="重新解析本段" data-p="${pIdx}">↻ 重解析本段</button>
-                </div>
-              </div>
-            `;
-          })
-          .join("");
-
-        const pState =
-          para.status === "error"
-            ? "error"
-            : para.status === "pending" && a.status === "parsing"
-            ? "parsing"
-            : para.status === "done"
-            ? "done"
-            : "draft";
-        const pillHtml =
-          pState === "parsing"
-            ? `<span class="para-pill parsing">⏳ 第 ${pIdx + 1} 段 · AI 解析中…</span>`
-            : pState === "error"
-            ? `<span class="para-pill error">❌ 第 ${pIdx + 1} 段 · 解析失败</span>`
-            : "";
-        const topActionHtml =
-          pState === "parsing"
-            ? `<button class="small-btn" disabled>解析中…</button>`
-            : pState === "error"
-            ? `<button class="small-btn btn-reparse-para" data-p="${pIdx}">重试本段</button>`
-            : "";
-
-        return `
-          <div class="para-block" data-status="${pState}">
-            ${pillHtml || topActionHtml ? `<div class="para-head">${pillHtml || "<span></span>"}${topActionHtml}</div>` : ""}
-            ${sentsHtml}
-          </div>
-        `;
-      })
-      .join("");
-
-    bindReaderEvents();
     if (state.tts.currentLoc) {
       highlightSpeakingSentence(state.tts.currentLoc, false);
     }
@@ -895,12 +1082,12 @@
     }
   }
 
-  function bindReaderEvents() {
+  function bindReaderEvents(root = $("reader-content")) {
     const container = $("reader-content");
     const tip = $("hover-tip");
     const canHover = window.matchMedia("(hover: hover)").matches;
 
-    container.querySelectorAll(".tok").forEach((el) => {
+    root.querySelectorAll(".tok").forEach((el) => {
       el.addEventListener("click", (e) => {
         const sel = window.getSelection();
         if (sel && sel.toString().trim().length > 0) return;
@@ -912,6 +1099,7 @@
         if (state.activeTokenEl) state.activeTokenEl.classList.remove("is-active");
         state.activeTokenEl = el;
         el.classList.add("is-active");
+        syncPdfToSentence(p, s);
         openTokenSheet(p, s, t);
       });
 
@@ -937,7 +1125,7 @@
       }
     });
 
-    container.querySelectorAll(".btn-sent-speak").forEach((btn) => {
+    root.querySelectorAll(".btn-sent-speak").forEach((btn) => {
       btn.addEventListener("click", () => {
         const p = Number(btn.dataset.p);
         const s = Number(btn.dataset.s);
@@ -947,14 +1135,14 @@
       });
     });
 
-    container.querySelectorAll(".btn-sent-grammar, .sent-grammar-tag").forEach((btn) => {
+    root.querySelectorAll(".btn-sent-grammar, .sent-grammar-tag").forEach((btn) => {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
         openGrammarSheet(Number(btn.dataset.p), Number(btn.dataset.s));
       });
     });
 
-    container.querySelectorAll(".sent-tools-btn").forEach((btn) => {
+    root.querySelectorAll(".sent-tools-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         localStorage.setItem("yomu_seen_sent_tools", "1");
       });
@@ -968,7 +1156,7 @@
       block.classList.add("is-tools-open");
     };
 
-    container.querySelectorAll(".sent-block").forEach((block) => {
+    root.querySelectorAll(".sent-block").forEach((block) => {
       // Touching or swiping past a sentence reveals its pre-reserved bottom bar with zero layout shift
       block.addEventListener(
         "touchstart",
@@ -976,6 +1164,7 @@
         { passive: true }
       );
       block.addEventListener("click", (e) => {
+        syncPdfToSentence(Number(block.dataset.p), Number(block.dataset.s));
         if (e.target.closest(".tok, .sent-tools-btn, .sent-grammar-tag")) return;
         const wasOpen = block.classList.contains("is-tools-open");
         container.querySelectorAll(".sent-block.is-tools-open").forEach((b) => {
@@ -985,14 +1174,14 @@
       });
     });
 
-    container.querySelectorAll(".btn-reparse-para").forEach((btn) => {
+    root.querySelectorAll(".btn-reparse-para").forEach((btn) => {
       btn.addEventListener("click", () =>
         reparseParagraph(state.article.id, Number(btn.dataset.p), btn)
       );
     });
 
     let pressTimer = null;
-    container.querySelectorAll(".sent-text").forEach((el) => {
+    root.querySelectorAll(".sent-text").forEach((el) => {
       el.addEventListener("touchstart", () => {
         const block = el.closest(".sent-block");
         pressTimer = setTimeout(() => {
@@ -1592,6 +1781,80 @@
   });
 
   $("tts-stop").addEventListener("click", () => stopReadAll());
+
+  $("btn-pdf-split").addEventListener("click", () => {
+    state.pdfSplitOpen = !state.pdfSplitOpen;
+    localStorage.setItem("yomu_pdf_split", state.pdfSplitOpen ? "on" : "off");
+    updateControlButtons();
+    syncPdfLayout();
+  });
+
+  $("btn-pdf-close").addEventListener("click", () => {
+    state.pdfSplitOpen = false;
+    localStorage.setItem("yomu_pdf_split", "off");
+    updateControlButtons();
+    syncPdfLayout();
+  });
+
+  $("btn-pdf-prev").addEventListener("click", () => {
+    if (state.pdfPage > 1) loadPdfPage(state.pdfPage - 1, []);
+  });
+
+  $("btn-pdf-next").addEventListener("click", () => {
+    loadPdfPage(state.pdfPage + 1, []);
+  });
+
+  $("pdf-page-img").addEventListener("click", (e) => {
+    const a = state.article;
+    if (!a || !state.pdfSplitOpen) return;
+    const img = $("pdf-page-img");
+    const rect = img.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const nx = (e.clientX - rect.left) / rect.width;
+    const ny = (e.clientY - rect.top) / rect.height;
+
+    const paras = a.paragraphs || [];
+    let bestIdx = -1;
+    let bestDist = Infinity;
+    paras.forEach((pr, idx) => {
+      const loc = pr.pdf_loc;
+      if (!loc || loc.p !== state.pdfPage || !Array.isArray(loc.b) || loc.b.length !== 4) return;
+      const [x0, y0, x1, y1] = loc.b;
+      if (nx >= x0 - 0.015 && nx <= x1 + 0.015 && ny >= y0 - 0.015 && ny <= y1 + 0.015) {
+        bestIdx = idx;
+        bestDist = -1;
+        return;
+      }
+      if (bestDist < 0) return;
+      const dx = nx < x0 ? x0 - nx : nx > x1 ? nx - x1 : 0;
+      const dy = ny < y0 ? y0 - ny : ny > y1 ? ny - y1 : 0;
+      const d = dy * 2 + dx;
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = idx;
+      }
+    });
+
+    if (bestIdx < 0) {
+      showToast("当前页暂无对应的本章节段落", "info");
+      return;
+    }
+    const targetPara = paras[bestIdx];
+    if (targetPara.pdf_loc?.b) {
+      drawPdfHighlights([targetPara.pdf_loc.b]);
+    }
+    document.querySelectorAll(".sent-block.is-pdf-synced").forEach((el) => {
+      el.classList.remove("is-pdf-synced");
+    });
+    const paraEl = document.querySelector(`.para-block[data-p-idx="${bestIdx}"]`);
+    const firstSent = paraEl?.querySelector(".sent-block");
+    if (firstSent) {
+      firstSent.classList.add("is-pdf-synced");
+      firstSent.scrollIntoView({ behavior: "smooth", block: "center" });
+    } else if (paraEl) {
+      paraEl.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  });
 
   $("btn-furigana").addEventListener("click", () => {
     const order = ["all", "target", "off"];

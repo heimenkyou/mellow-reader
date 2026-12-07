@@ -53,6 +53,7 @@
           <h1 id="top-title" class="top-title">选择或导入文章</h1>
         </div>
         <div class="topbar-actions" id="reader-controls" style="display:none;">
+          <button id="btn-pdf-split" class="pill-btn hidden" title="原书 PDF 对照阅读">📄 对照</button>
           <button id="btn-read-all" class="pill-btn" title="全文连续朗读" style="display:inline-flex;align-items:center;gap:5px;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
             <span>朗读</span>
@@ -85,7 +86,25 @@
           <p class="muted">在左侧选择文章，或点击「+ 导入」粘贴日语 / 英语 / 韩语文章开始阅读。</p>
         </div>
 
-        <div id="reader-area" class="hidden">
+        <div id="reader-split-wrap" class="reader-split-wrap">
+          <aside id="pdf-pane" class="pdf-pane hidden" aria-label="原书 PDF 对照">
+            <div class="pdf-pane-bar">
+              <div style="display:flex;align-items:center;gap:6px;">
+                <button id="btn-pdf-prev" class="small-btn" title="上一页">‹</button>
+                <span id="pdf-page-label" class="pdf-page-label">第 1 页</span>
+                <button id="btn-pdf-next" class="small-btn" title="下一页">›</button>
+              </div>
+              <button id="btn-pdf-close" class="icon-btn" title="关闭对照" aria-label="关闭对照" style="padding:2px 6px;font-size:16px;">&times;</button>
+            </div>
+            <div id="pdf-pane-body" class="pdf-pane-body">
+              <div id="pdf-page-stage" class="pdf-page-stage">
+                <img id="pdf-page-img" alt="原书页面" />
+                <div id="pdf-highlight-layer" class="pdf-highlight-layer"></div>
+              </div>
+            </div>
+          </aside>
+
+          <div id="reader-area" class="hidden">
           <div class="reader-hint">点词查词 · 划选查短语 · 轻触或悬停句子显示「朗读 / 语法」</div>
 
           <div id="draft-panel" class="parse-banner hidden" style="background:var(--surface);border:1px solid var(--border);color:var(--ink);">
@@ -114,6 +133,7 @@
           </div>
 
           <article id="reader-content" class="reader-content"></article>
+          </div>
         </div>
       </main>
     </div>

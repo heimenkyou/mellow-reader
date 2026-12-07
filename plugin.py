@@ -1,4 +1,4 @@
-"""MiniHost plugin entry point for the AI reading assistant."""
+"""Villula plugin entry point for the AI reading assistant."""
 
 from __future__ import annotations
 
@@ -20,10 +20,11 @@ class ReaderPlugin:
     def __init__(self, context):
         self.context = context
         self.data_dir = Path(context.data_dir)
+        self.books_dir = self.data_dir / "books"
         self.log_path = self.data_dir / "logs" / "reader.log"
         self._setup_file_logger()
         self.db = Database(self.data_dir / "reader.db")
-        self._executor = ThreadPoolExecutor(max_workers=5, thread_name_prefix="reader-llm")
+        self._executor = ThreadPoolExecutor(max_workers=12, thread_name_prefix="reader-llm")
         self._cancel_lock = threading.Lock()
         self._cancel_flags: dict[int, threading.Event] = {}
         self.app = create_app(self)
@@ -82,6 +83,31 @@ class ReaderPlugin:
                 self.context.logger.removeHandler(h)
                 h.close()
 
+    def save_book_file(self, book_id: str, ext: str, data: bytes) -> Path:
+        clean_ext = ext.lstrip(".").lower() or "pdf"
+        self.books_dir.mkdir(parents=True, exist_ok=True)
+        path = self.books_dir / f"{book_id}.{clean_ext}"
+        path.write_bytes(data)
+        return path
+
+    def get_book_file(self, book_id: str) -> Path | None:
+        clean = (book_id or "").strip()
+        if not clean or not self.books_dir.exists():
+            return None
+        for ext in ("pdf", "epub"):
+            p = self.books_dir / f"{clean}.{ext}"
+            if p.is_file():
+                return p
+        return None
+
+    def delete_book_file(self, book_id: str) -> None:
+        p = self.get_book_file(book_id)
+        if p:
+            try:
+                p.unlink()
+            except OSError:
+                pass
+
     def create_draft_article(
         self,
         *,
@@ -93,17 +119,22 @@ class ReaderPlugin:
         book_id: str = "",
         book_title: str = "",
         chapter_idx: int = 0,
+        para_blocks: list[dict] | None = None,
     ) -> int:
         para_sentences = split_paragraphs_and_sentences(raw_text, lang)
-        init_paragraphs = [
-            {
+        has_locs = bool(para_blocks) and len(para_blocks) == len(para_sentences)
+        init_paragraphs = []
+        for idx_p, sents in enumerate(para_sentences):
+            p_obj: dict = {
                 "status": "pending",
                 "sentences": [
                     {"orig": s, "tr": "", "tk": fallback_tokens(s, lang)} for s in sents
                 ],
             }
-            for sents in para_sentences
-        ]
+            if has_locs:
+                blk = para_blocks[idx_p]
+                p_obj["pdf_loc"] = {"p": int(blk["page"]), "b": blk["bbox"]}
+            init_paragraphs.append(p_obj)
         article_id = self.db.create_article(
             title=title,
             lang=lang,
@@ -142,16 +173,14 @@ class ReaderPlugin:
         self.context.logger.info("article=%s %s", article_id, msg)
         auto_title = bool(article.get("auto_title"))
         cancel_ev = self._reset_cancel_flag(article_id)
-        for idx, sents in pending:
-            self._submit_paragraph_batches(
-                article_id,
-                idx,
-                article["lang"],
-                effective_criteria,
-                sents,
-                need_title=(idx == 0 and auto_title),
-                cancel_ev=cancel_ev,
-            )
+        self._submit_merged_batches(
+            article_id,
+            pending,
+            article["lang"],
+            effective_criteria,
+            auto_title=auto_title,
+            cancel_ev=cancel_ev,
+        )
         return True
 
     def reparse_paragraph(
@@ -170,13 +199,12 @@ class ReaderPlugin:
         self.db.append_article_log(article_id, msg)
         self.context.logger.info("article=%s %s", article_id, msg)
         cancel_ev = self._reset_cancel_flag(article_id)
-        self._submit_paragraph_batches(
+        self._submit_merged_batches(
             article_id,
-            para_idx,
+            [(para_idx, sents)],
             article["lang"],
             effective_criteria,
-            sents,
-            need_title=False,
+            auto_title=False,
             cancel_ev=cancel_ev,
         )
         return True
@@ -193,15 +221,19 @@ class ReaderPlugin:
         )
         lang = article["lang"]
         para_sentences = split_paragraphs_and_sentences(article["raw_text"], lang)
-        resplit = [
-            {
+        old_paras = article.get("paragraphs") or []
+        preserve_locs = len(old_paras) == len(para_sentences)
+        resplit = []
+        for idx_p, sents in enumerate(para_sentences):
+            p_obj: dict = {
                 "status": "pending",
                 "sentences": [
                     {"orig": s, "tr": "", "tk": fallback_tokens(s, lang)} for s in sents
                 ],
             }
-            for sents in para_sentences
-        ]
+            if preserve_locs and old_paras[idx_p].get("pdf_loc"):
+                p_obj["pdf_loc"] = old_paras[idx_p]["pdf_loc"]
+            resplit.append(p_obj)
         pending = self.db.reset_all_paragraphs(
             article_id, effective_criteria, resplit_paragraphs=resplit
         )
@@ -214,54 +246,67 @@ class ReaderPlugin:
         self.context.logger.info("article=%s %s", article_id, msg)
         auto_title = bool(article.get("auto_title"))
         cancel_ev = self._reset_cancel_flag(article_id)
-        for idx, sents in pending:
-            self._submit_paragraph_batches(
-                article_id,
-                idx,
-                article["lang"],
-                effective_criteria,
-                sents,
-                need_title=(idx == 0 and auto_title),
-                cancel_ev=cancel_ev,
-            )
+        self._submit_merged_batches(
+            article_id,
+            pending,
+            article["lang"],
+            effective_criteria,
+            auto_title=auto_title,
+            cancel_ev=cancel_ev,
+        )
         return True
 
-    def _submit_paragraph_batches(
+    def _submit_merged_batches(
         self,
         article_id: int,
-        para_idx: int,
+        pending: list[tuple[int, list[str]]],
         lang: str,
         criteria: str,
-        sentences: list[str],
         *,
-        need_title: bool,
+        auto_title: bool,
         cancel_ev: threading.Event,
     ) -> None:
-        chunk_size = 5
-        for start in range(0, len(sentences), chunk_size):
-            batch = sentences[start : start + chunk_size]
+        """Pack adjacent short paragraphs into larger batches (up to 12 sents / 1100 chars)."""
+        max_sents = 12
+        max_chars = 1100
+        batches: list[list[tuple[int, int, str]]] = []
+        buf: list[tuple[int, int, str]] = []
+        buf_chars = 0
+
+        for para_idx, sents in pending:
+            for sent_idx, text in enumerate(sents):
+                t_len = len(text)
+                if buf and (len(buf) >= max_sents or buf_chars + t_len > max_chars):
+                    batches.append(buf)
+                    buf = []
+                    buf_chars = 0
+                buf.append((para_idx, sent_idx, text))
+                buf_chars += t_len
+        if buf:
+            batches.append(buf)
+
+        if len(pending) > 1 and batches:
+            msg = f"已合并为 {len(batches)} 个并发批次（12 并发）"
+            self.db.append_article_log(article_id, msg)
+            self.context.logger.info("article=%s %s", article_id, msg)
+
+        for b_idx, items in enumerate(batches):
             self._executor.submit(
-                self._process_batch,
+                self._process_merged_batch,
                 article_id,
-                para_idx,
-                start,
-                len(sentences),
+                items,
                 lang,
                 criteria,
-                batch,
-                need_title=(need_title and start == 0),
+                need_title=(auto_title and b_idx == 0),
                 cancel_ev=cancel_ev,
             )
 
-    def _process_batch(
+    def _process_merged_batch(
         self,
         article_id: int,
-        para_idx: int,
-        start_idx: int,
-        para_total_sents: int,
+        items: list[tuple[int, int, str]],
         lang: str,
         criteria: str,
-        batch: list[str],
         *,
         need_title: bool = False,
         cancel_ev: threading.Event | None = None,
@@ -269,12 +314,14 @@ class ReaderPlugin:
         if self.context.stop_event.is_set() or (cancel_ev and cancel_ev.is_set()):
             return
         settings = self.db.get_settings()
+        batch = [t for _, _, t in items]
         char_count = sum(len(s) for s in batch)
-        end_idx = start_idx + len(batch)
+        p_first = items[0][0]
+        p_last = items[-1][0]
         label = (
-            f"第 {para_idx + 1} 段"
-            if len(batch) == para_total_sents
-            else f"第 {para_idx + 1} 段（第 {start_idx + 1}-{end_idx} 句）"
+            f"第 {p_first + 1} 段"
+            if p_first == p_last
+            else f"第 {p_first + 1}-{p_last + 1} 段"
         )
         self.db.append_article_log(
             article_id,
@@ -296,7 +343,11 @@ class ReaderPlugin:
                 return
             if gen_title:
                 self.db.update_article_title(article_id, gen_title)
-            self.db.update_sentence_batch(article_id, para_idx, start_idx, parsed)
+            updates = [
+                (p_idx, s_idx, parsed_sent)
+                for (p_idx, s_idx, _), parsed_sent in zip(items, parsed)
+            ]
+            self.db.update_mapped_sentences(article_id, updates)
             u_str = (
                 f"输入 {usage['prompt_tokens']}"
                 + (f"/缓存 {usage['cached_tokens']}" if usage["cached_tokens"] else "")
@@ -320,18 +371,10 @@ class ReaderPlugin:
                 article_id,
                 f"{label} 失败（{elapsed:.1f}s）：{exc}",
             )
-            self.db.update_paragraph(
+            self.db.mark_paragraphs_error(
                 article_id,
-                para_idx,
-                {
-                    "status": "error",
-                    "error": str(exc),
-                    "sentences": [{"orig": s, "tr": "", "tk": fallback_tokens(s, lang)} for s in batch]
-                    if len(batch) == para_total_sents
-                    else (self.db.get_article(article_id) or {})
-                    .get("paragraphs", [{}])[para_idx]
-                    .get("sentences", []),
-                },
+                sorted({p for p, _, _ in items}),
+                str(exc),
             )
         except Exception as exc:
             elapsed = time.monotonic() - t0

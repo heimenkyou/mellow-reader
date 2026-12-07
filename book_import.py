@@ -29,15 +29,18 @@ def _clean_block_text(text: str, lang: str) -> str:
     return " ".join(lines)
 
 
-def _extract_page_paragraphs(page: Any, lang_hint: str) -> list[str]:
-    """Extract cleaned paragraph blocks from a PyMuPDF page, filtering headers/footers."""
+def _extract_page_paragraphs(
+    page: Any, page_num: int, lang_hint: str
+) -> list[dict[str, Any]]:
+    """Extract cleaned paragraph blocks with normalized bbox from a PyMuPDF page."""
     rect = page.rect
-    page_h = float(rect.height or 0)
+    page_w = float(rect.width or 1.0)
+    page_h = float(rect.height or 1.0)
     blocks = page.get_text("blocks") or []
     # Sort top-to-bottom, left-to-right
     blocks = sorted(blocks, key=lambda b: (round(float(b[1]), 1), round(float(b[0]), 1)))
 
-    paras: list[str] = []
+    paras: list[dict[str, Any]] = []
     for b in blocks:
         # b = (x0, y0, x1, y1, text, block_no, block_type)
         if len(b) < 7 or int(b[6]) != 0:
@@ -45,7 +48,7 @@ def _extract_page_paragraphs(page: Any, lang_hint: str) -> list[str]:
         raw = str(b[4] or "").strip()
         if not raw:
             continue
-        y0, y1 = float(b[1]), float(b[3])
+        x0, y0, x1, y1 = float(b[0]), float(b[1]), float(b[2]), float(b[3])
         # Filter likely running headers / footers / standalone page numbers
         if page_h > 0 and (y1 < page_h * 0.065 or y0 > page_h * 0.935):
             if len(raw) <= 45 and (_PAGE_NUM_RE.match(raw) or "\n" not in raw):
@@ -54,7 +57,13 @@ def _extract_page_paragraphs(page: Any, lang_hint: str) -> list[str]:
             continue
         cleaned = _clean_block_text(raw, lang_hint)
         if cleaned:
-            paras.append(cleaned)
+            norm_bbox = [
+                round(max(0.0, min(1.0, x0 / page_w)), 4),
+                round(max(0.0, min(1.0, y0 / page_h)), 4),
+                round(max(0.0, min(1.0, x1 / page_w)), 4),
+                round(max(0.0, min(1.0, y1 / page_h)), 4),
+            ]
+            paras.append({"text": cleaned, "page": page_num, "bbox": norm_bbox})
     return paras
 
 
@@ -98,40 +107,43 @@ def _pick_toc_entries(toc: list[list[Any]], total_pages: int) -> list[tuple[str,
 
 
 def _split_paragraphs_by_chars(
-    paragraphs: list[str], chunk_chars: int, base_label: str = "第 {n} 部分"
+    para_blocks: list[dict[str, Any]], chunk_chars: int, base_label: str = "第 {n} 部分"
 ) -> list[dict[str, Any]]:
-    """Group paragraphs into chapters of roughly `chunk_chars` characters."""
+    """Group paragraph blocks into chapters of roughly `chunk_chars` characters."""
     chunks: list[dict[str, Any]] = []
-    buf: list[str] = []
+    buf: list[dict[str, Any]] = []
     buf_len = 0
 
     def flush() -> None:
         nonlocal buf, buf_len
         if not buf:
             return
-        text = "\n\n".join(buf).strip()
+        text = "\n\n".join(b["text"] for b in buf).strip()
         if text:
             idx = len(chunks) + 1
+            p_start = buf[0]["page"]
+            p_end = buf[-1]["page"]
             chunks.append(
                 {
                     "chapter_idx": idx,
                     "title": base_label.format(n=idx),
                     "text": text,
+                    "para_blocks": list(buf),
                     "char_count": len(text),
-                    "page_range": "",
+                    "page_range": f"{p_start}" if p_start == p_end else f"{p_start}-{p_end}",
                 }
             )
         buf = []
         buf_len = 0
 
-    for p in paragraphs:
-        p = p.strip()
-        if not p:
+    for pb in para_blocks:
+        t = (pb.get("text") or "").strip()
+        if not t:
             continue
-        if buf and buf_len + len(p) > chunk_chars:
+        if buf and buf_len + len(t) > chunk_chars:
             flush()
-        buf.append(p)
-        buf_len += len(p)
+        buf.append(pb)
+        buf_len += len(t)
     flush()
     return chunks
 
@@ -198,15 +210,15 @@ def extract_book_chapters(
 
         lang = detect_language(sample_text[:2000])
 
-        # Extract cleaned paragraphs per page
-        page_texts: list[str] = []
-        all_paras: list[str] = []
-        for page in doc:
-            paras = _extract_page_paragraphs(page, lang)
-            page_texts.append("\n\n".join(paras))
-            all_paras.extend(paras)
+        # Extract cleaned paragraphs with page/bbox per page
+        page_blocks: list[list[dict[str, Any]]] = []
+        all_blocks: list[dict[str, Any]] = []
+        for idx_p, page in enumerate(doc, start=1):
+            pbs = _extract_page_paragraphs(page, idx_p, lang)
+            page_blocks.append(pbs)
+            all_blocks.extend(pbs)
 
-        if sum(len(re.sub(r"\s+", "", p)) for p in all_paras) < 40:
+        if sum(len(re.sub(r"\s+", "", b["text"])) for b in all_blocks) < 40:
             raise ValueError(
                 "未检测到足够的正文文本（可能是纯图片扫描版 PDF），请先 OCR 转成文字版后再导入"
             )
@@ -220,15 +232,17 @@ def extract_book_chapters(
             # Optional front matter before first TOC page
             first_start = toc_entries[0][1]
             if first_start > 1:
-                front_text = _MULTI_BLANK_RE.sub(
-                    "\n\n", "\n\n".join(t for t in page_texts[: first_start - 1] if t)
-                ).strip()
+                front_blocks = [
+                    b for pbs in page_blocks[: first_start - 1] for b in pbs
+                ]
+                front_text = "\n\n".join(b["text"] for b in front_blocks).strip()
                 if len(re.sub(r"\s+", "", front_text)) >= 120:
                     chapters.append(
                         {
                             "chapter_idx": 1,
                             "title": "前言 / 开头",
                             "text": front_text,
+                            "para_blocks": front_blocks,
                             "char_count": len(front_text),
                             "page_range": f"1-{first_start - 1}",
                         }
@@ -241,10 +255,10 @@ def extract_book_chapters(
                     else (total_pages if i + 1 == len(toc_entries) else start_p)
                 )
                 end_p = max(start_p, min(total_pages, end_p))
-                slice_text = "\n\n".join(
-                    t for t in page_texts[start_p - 1 : end_p] if t
-                )
-                slice_text = _MULTI_BLANK_RE.sub("\n\n", slice_text).strip()
+                slice_blocks = [
+                    b for pbs in page_blocks[start_p - 1 : end_p] for b in pbs
+                ]
+                slice_text = "\n\n".join(b["text"] for b in slice_blocks).strip()
                 if len(re.sub(r"\s+", "", slice_text)) < 15:
                     continue
                 idx = len(chapters) + 1
@@ -253,17 +267,18 @@ def extract_book_chapters(
                         "chapter_idx": idx,
                         "title": ch_title[:80],
                         "text": slice_text,
+                        "para_blocks": slice_blocks,
                         "char_count": len(slice_text),
                         "page_range": f"{start_p}" if start_p == end_p else f"{start_p}-{end_p}",
                     }
                 )
             split_mode_used = "toc"
         else:
-            chapters = _split_paragraphs_by_chars(all_paras, chunk_chars)
+            chapters = _split_paragraphs_by_chars(all_blocks, chunk_chars)
             split_mode_used = "chars"
 
         if not chapters:
-            chapters = _split_paragraphs_by_chars(all_paras, chunk_chars)
+            chapters = _split_paragraphs_by_chars(all_blocks, chunk_chars)
             split_mode_used = "chars"
 
         chapters = chapters[:200]
@@ -275,5 +290,77 @@ def extract_book_chapters(
             "split_mode_used": split_mode_used,
             "chapters": chapters,
         }
+    finally:
+        doc.close()
+
+
+def render_book_page_png(
+    book_path: Path, page_num: int, dpi: int = 135
+) -> tuple[bytes, int]:
+    """Render a 1-based page from a PDF/EPUB file as compressed JPEG bytes."""
+    import pymupdf  # type: ignore
+
+    doc = pymupdf.open(str(book_path))
+    try:
+        total = len(doc)
+        if total == 0:
+            raise ValueError("书籍没有可渲染的页面")
+        idx = max(0, min(total - 1, int(page_num) - 1))
+        page = doc[idx]
+        zoom = max(72, min(220, int(dpi))) / 72.0
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
+        return pix.tobytes("jpeg", jpg_quality=88), total
+    finally:
+        doc.close()
+
+
+def locate_sentence_in_page(
+    book_path: Path,
+    page_num: int,
+    query: str,
+    clip_norm: list[float] | None = None,
+) -> list[list[float]]:
+    """Find normalized [x0, y0, x1, y1] highlight rects for a sentence on a page."""
+    import pymupdf  # type: ignore
+
+    q = re.sub(r"\s+", " ", (query or "").strip())
+    if not q:
+        return [clip_norm] if clip_norm else []
+
+    doc = pymupdf.open(str(book_path))
+    try:
+        total = len(doc)
+        if not (1 <= page_num <= total):
+            return [clip_norm] if clip_norm else []
+        page = doc[page_num - 1]
+        pw = float(page.rect.width or 1.0)
+        ph = float(page.rect.height or 1.0)
+        clip_rect = None
+        if clip_norm and len(clip_norm) == 4:
+            clip_rect = pymupdf.Rect(
+                max(0.0, clip_norm[0] * pw - 4),
+                max(0.0, clip_norm[1] * ph - 4),
+                min(pw, clip_norm[2] * pw + 4),
+                min(ph, clip_norm[3] * ph + 4),
+            )
+
+        rects = page.search_for(q, clip=clip_rect)
+        if not rects and len(q) > 48:
+            # Try matching start and end snippets if hyphenation/line-break altered middle
+            rects = page.search_for(q[:45], clip=clip_rect)
+        if not rects and len(q) > 24:
+            rects = page.search_for(q[:24], clip=clip_rect)
+        if not rects:
+            return [clip_norm] if clip_norm else []
+
+        return [
+            [
+                round(max(0.0, min(1.0, r.x0 / pw)), 4),
+                round(max(0.0, min(1.0, r.y0 / ph)), 4),
+                round(max(0.0, min(1.0, r.x1 / pw)), 4),
+                round(max(0.0, min(1.0, r.y1 / ph)), 4),
+            ]
+            for r in rects[:16]
+        ]
     finally:
         doc.close()
