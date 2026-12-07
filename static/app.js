@@ -598,7 +598,6 @@
       clearInterval(state.pollTimer);
       state.pollTimer = null;
     }
-    await api(`/api/articles/${id}/touch`, { method: "POST" }).catch(() => {});
     await fetchAndRenderArticle(id);
     loadArticles();
     if (state.article && state.article.status === "parsing") {
@@ -1390,6 +1389,7 @@
           el.addEventListener("click", () => focusGrammar(Number(el.dataset.gidx)));
         });
         fetchAndRenderArticle(a.id, true);
+        loadArticles();
         if (force) showToast("语法已重新分析", "success");
       } catch (err) {
         $("grammar-box").textContent = err.message;
