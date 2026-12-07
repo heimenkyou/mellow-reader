@@ -25,6 +25,7 @@
   };
 
   const $ = (id) => document.getElementById(id);
+  const SPEAKER_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>`;
 
   function showToast(msg, type = "info", duration = 2600) {
     const box = $("toast-container");
@@ -541,6 +542,7 @@
   function updateControlButtons() {
     const fLabels = { all: "注音·全", target: "注音·生", off: "注音·关" };
     const btnF = $("btn-furigana");
+    btnF.style.display = state.article?.lang === "en" ? "none" : "";
     btnF.textContent = fLabels[state.furiganaMode];
     btnF.classList.toggle("active", state.furiganaMode !== "off");
 
@@ -631,22 +633,26 @@
               })
               .join("");
 
+            const hasGrammar = Array.isArray(sent.grammar) && sent.grammar.length > 0;
+            const grammarTag = hasGrammar
+              ? `<span class="sent-grammar-tag" data-p="${pIdx}" data-s="${sIdx}" title="查看语法解析">语法 ✓</span>`
+              : "";
             const trHtml =
               state.showTrans && sent.tr
-                ? `<div class="sent-tr">${escapeHtml(sent.tr)}</div>`
+                ? `<div class="sent-tr">${escapeHtml(sent.tr)}${grammarTag}</div>`
+                : grammarTag
+                ? `<div class="sent-tr">${grammarTag}</div>`
                 : "";
 
-            const hasGrammar = Array.isArray(sent.grammar) && sent.grammar.length > 0;
             return `
               <div class="sent-block" data-p="${pIdx}" data-s="${sIdx}">
-                <div class="sent-row">
-                  <div class="sent-text">${tokensHtml}</div>
-                  <div class="sent-tools" style="${hasGrammar ? "opacity:1;" : ""}">
-                    <button class="icon-btn btn-sent-speak" title="朗读整句" data-p="${pIdx}" data-s="${sIdx}">🔊</button>
-                    <button class="small-btn btn-sent-grammar ${hasGrammar ? "has-grammar" : ""}" title="${hasGrammar ? "已解析（点击查看）" : "语法解析"}" data-p="${pIdx}" data-s="${sIdx}">${hasGrammar ? "语法 ✓" : "语法"}</button>
-                  </div>
-                </div>
+                <div class="sent-text">${tokensHtml}</div>
                 ${trHtml}
+                <div class="sent-tools">
+                  <button class="sent-tools-btn btn-sent-speak" title="朗读整句" data-p="${pIdx}" data-s="${sIdx}">${SPEAKER_SVG}<span>朗读</span></button>
+                  <button class="sent-tools-btn btn-sent-grammar ${hasGrammar ? "has-grammar" : ""}" title="${hasGrammar ? "已解析（点击查看）" : "语法解析"}" data-p="${pIdx}" data-s="${sIdx}">${hasGrammar ? "语法 ✓" : "语法"}</button>
+                  <button class="sent-tools-btn btn-reparse-para" title="重新解析本段" data-p="${pIdx}">↻ 重解析本段</button>
+                </div>
               </div>
             `;
           })
@@ -672,16 +678,11 @@
             : pState === "error"
             ? `<button class="small-btn btn-reparse-para" data-p="${pIdx}">重试本段</button>`
             : "";
-        const footHtml =
-          pState === "done"
-            ? `<div class="para-foot"><button class="small-btn btn-reparse-para" data-p="${pIdx}">↻ 重新解析本段</button></div>`
-            : "";
 
         return `
           <div class="para-block" data-status="${pState}">
             ${pillHtml || topActionHtml ? `<div class="para-head">${pillHtml || "<span></span>"}${topActionHtml}</div>` : ""}
             ${sentsHtml}
-            ${footHtml}
           </div>
         `;
       })
@@ -745,9 +746,22 @@
       });
     });
 
-    container.querySelectorAll(".btn-sent-grammar").forEach((btn) => {
-      btn.addEventListener("click", () => {
+    container.querySelectorAll(".btn-sent-grammar, .sent-grammar-tag").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
         openGrammarSheet(Number(btn.dataset.p), Number(btn.dataset.s));
+      });
+    });
+
+    container.querySelectorAll(".sent-tr").forEach((tr) => {
+      tr.addEventListener("click", (e) => {
+        if (e.target.closest(".sent-grammar-tag")) return;
+        const block = tr.closest(".sent-block");
+        const wasOpen = block.classList.contains("is-tools-open");
+        container.querySelectorAll(".sent-block.is-tools-open").forEach((b) => {
+          b.classList.remove("is-tools-open");
+        });
+        if (!wasOpen) block.classList.add("is-tools-open");
       });
     });
 
@@ -1002,7 +1016,7 @@
                 ${sub.r ? `<span class="sheet-reading">${escapeHtml(sub.r)}</span>` : ""}
                 ${sub.pos ? `<span class="badge">${escapeHtml(sub.pos)}</span>` : ""}
               </div>
-              <button class="small-btn btn-sub-speak" data-sub-idx="${idx}">🔊</button>
+              <button class="small-btn btn-sub-speak" data-sub-idx="${idx}" style="display:inline-flex;align-items:center;">${SPEAKER_SVG}</button>
             </div>
             <div style="font-size:14px;">${escapeHtml(sub.m || "")}</div>
             <div class="sub-lookup-actions">
@@ -1028,7 +1042,7 @@
           <span class="sheet-word-main">${escapeHtml(tok.t)}</span>
           ${tok.r ? `<span class="sheet-reading">${escapeHtml(tok.r)}</span>` : ""}
         </div>
-        <button id="sheet-speak" class="pill-btn">🔊 发音</button>
+        <button id="sheet-speak" class="pill-btn" style="display:inline-flex;align-items:center;gap:5px;">${SPEAKER_SVG}<span>发音</span></button>
       </div>
       ${tags ? `<div class="sheet-tags">${tags}</div>` : ""}
       ${meaningHtml}
@@ -1186,7 +1200,7 @@
         <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
           <button id="sheet-retry-grammar" class="small-btn">↻ 重新分析语法</button>
           <button id="sheet-reparse-para" class="small-btn">↻ 重新解析本段</button>
-          <button id="sheet-sent-speak" class="pill-btn">🔊 朗读</button>
+          <button id="sheet-sent-speak" class="pill-btn" style="display:inline-flex;align-items:center;gap:5px;">${SPEAKER_SVG}<span>朗读</span></button>
         </div>
       </div>
       <div id="grammar-sent-box" style="margin-bottom:10px;font-size:17px;line-height:1.75;">${escapeHtml(sent.orig)}</div>
