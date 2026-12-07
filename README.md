@@ -92,7 +92,7 @@ uv run python run.py --host 127.0.0.1 --port 8000
 
 ### 3. 方式 B：作为 Villula 插件运行
 
-在 Villula 配置文件（如 `config/host.toml` 或 `config/local.toml`）中添加插件条目：
+[Villula](https://github.com/heimenkyou/villula) 是一个把多个 Python 小服务合并到单进程运行的插件宿主。在它的配置文件（如 `config/host.toml` 或 `config/local.toml`）中添加插件条目：
 
 ```toml
 [[plugins]]
