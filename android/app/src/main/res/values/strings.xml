@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Mellow 阅读器</string>
+    <string name="shortcut_server_short">服务器设置</string>
+    <string name="shortcut_server_long">切换自部署服务器地址</string>
+</resources>

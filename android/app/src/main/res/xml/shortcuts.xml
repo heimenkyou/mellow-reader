@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="switch_server"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_server_short"
+        android:shortcutLongLabel="@string/shortcut_server_long">
+        <intent
+            android:action="cn.luowb.mellow.SWITCH_SERVER"
+            android:targetPackage="cn.luowb.mellow"
+            android:targetClass="cn.luowb.mellow.MainActivity" />
+    </shortcut>
+</shortcuts>
