@@ -350,31 +350,107 @@ body {
   color: var(--ink);
 }
 .landing-sub {
-  margin: 0 0 22px;
+  margin: 0 0 18px;
   font-size: 15px;
-  line-height: 1.7;
+  line-height: 1.65;
+  color: var(--ink-muted);
+}
+.landing-preview {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+  margin-bottom: 16px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.04);
+}
+.lp-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  background: #f5f4ec;
+  border-bottom: 1px solid var(--border);
+}
+.lp-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #d4d0c2;
+}
+.lp-bar-title {
+  margin-left: 6px;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+.lp-body {
+  padding: 14px 16px;
+}
+.lp-sent {
+  font-size: 17px;
+  line-height: 2;
+  color: var(--ink);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+}
+.lp-sent rt {
+  font-size: 10px;
+  color: var(--ink-muted);
+}
+.lp-target {
+  border-bottom: 2px dotted #c26a1b;
+  padding-bottom: 1px;
+}
+.lp-pop {
+  margin-left: 6px;
+  font-size: 11.5px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-weight: 500;
+}
+.lp-tr {
+  margin-top: 4px;
+  font-size: 13px;
   color: var(--ink-muted);
 }
 .landing-features {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: 10px;
 }
 .landing-feat {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
   background: rgba(255, 255, 255, 0.72);
   border: 1px solid var(--border);
   border-radius: 12px;
-  padding: 13px 14px;
+  padding: 11px 12px;
+}
+.lf-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
 }
 .landing-feat-title {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
-  margin-bottom: 4px;
+  margin-bottom: 2px;
   color: var(--ink);
 }
 .landing-feat-desc {
-  font-size: 12.5px;
-  line-height: 1.55;
+  font-size: 12px;
+  line-height: 1.45;
   color: var(--ink-muted);
 }
 .container {
